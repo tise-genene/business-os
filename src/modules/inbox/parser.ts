@@ -324,6 +324,48 @@ function parseSingleSmsOrLine(line: string): ParsedTransactionCandidate | null {
   };
 }
 
+function splitDelimitedRow(line: string, delimiter: "," | ";" | "\t"): string[] {
+  if (delimiter !== ",") {
+    return line.split(delimiter).map((c) => c.trim().replace(/^"|"$/g, ""));
+  }
+  const fields: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      fields.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
+}
+
+function trySafeDecimal(raw: string | undefined): Decimal | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(/ETB|Birr/gi, "")
+    .replace(/,/g, "")
+    .replace(/\s+/g, "")
+    .trim();
+  if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
+  try {
+    return toDecimal(cleaned);
+  } catch {
+    return null;
+  }
+}
+
 function tryParseCsvStatement(rawText: string): ParsedTransactionCandidate[] | null {
   const lines = rawText
     .split(/\r?\n/)
@@ -331,56 +373,109 @@ function tryParseCsvStatement(rawText: string): ParsedTransactionCandidate[] | n
     .filter(Boolean);
   if (lines.length < 2) return null;
 
-  const header = lines[0]!.toLowerCase();
-  if (!header.includes(",") || !/(date|amount|debit|credit)/.test(header)) {
+  // Real Ethiopian bank statements (CBE/Awash/Dashen) include account metadata banners
+  // at the top and "==== END OF RECORD ====" footers at the bottom. Scan for the actual header row.
+  let headerIdx = -1;
+  let delimiter: "," | ";" | "\t" = ",";
+
+  for (let i = 0; i < Math.min(lines.length, 40); i += 1) {
+    const candidate = lines[i]!;
+    const lower = candidate.toLowerCase();
+    for (const del of [",", "\t", ";"] as const) {
+      if (!candidate.includes(del)) continue;
+      const cells = splitDelimitedRow(lower, del);
+      const hasDateCol = cells.some((c) => c.includes("date"));
+      const hasMoneyCol = cells.some((c) =>
+        /(debit|credit|amount|withdrawal|deposit|paid out|paid in|dr|cr)/.test(c),
+      );
+      if (cells.length >= 3 && hasDateCol && hasMoneyCol) {
+        headerIdx = i;
+        delimiter = del;
+        break;
+      }
+    }
+    if (headerIdx >= 0) break;
+  }
+
+  if (headerIdx < 0) {
     return null;
   }
 
-  const cols = header.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+  const cols = splitDelimitedRow(lines[headerIdx]!.toLowerCase(), delimiter);
   const dateIdx = cols.findIndex((c) => c.includes("date"));
   const descIdx = cols.findIndex(
     (c) =>
       c.includes("desc") ||
       c.includes("party") ||
       c.includes("narr") ||
+      c.includes("particular") ||
+      c.includes("detail") ||
+      c.includes("remark") ||
       c.includes("name"),
   );
-  const debitIdx = cols.findIndex((c) => c.includes("debit") || c.includes("out"));
-  const creditIdx = cols.findIndex((c) => c.includes("credit") || c.includes("in"));
+  const debitIdx = cols.findIndex(
+    (c) =>
+      c.includes("debit") ||
+      c.includes("withdraw") ||
+      c.includes("paid out") ||
+      c === "out" ||
+      c === "dr",
+  );
+  const creditIdx = cols.findIndex(
+    (c) =>
+      c.includes("credit") ||
+      c.includes("deposit") ||
+      c.includes("paid in") ||
+      c === "in" ||
+      c === "cr",
+  );
   const amtIdx = cols.findIndex((c) => c.includes("amount"));
-  const refIdx = cols.findIndex((c) => c.includes("ref") || c.includes("id"));
+  const refIdx = cols.findIndex(
+    (c) =>
+      c.includes("ref") ||
+      c.includes("txn") ||
+      c.includes("cheque") ||
+      c === "id" ||
+      c.includes("trans id"),
+  );
 
   const results: ParsedTransactionCandidate[] = [];
 
-  for (let i = 1; i < lines.length; i += 1) {
-    const row = lines[i]!
-      .split(",")
-      .map((c) => c.trim().replace(/^"|"$/g, ""));
+  for (let i = headerIdx + 1; i < lines.length; i += 1) {
+    const rawLine = lines[i]!;
+    if (/^[=\-*_]{4,}$/.test(rawLine) || /\bEND OF RECORD\b/i.test(rawLine)) {
+      continue;
+    }
 
+    const row = splitDelimitedRow(rawLine, delimiter);
     const dateVal = dateIdx >= 0 ? row[dateIdx] : null;
     const descVal =
       descIdx >= 0 ? row[descIdx] || "Bank Statement Item" : "Bank Statement Item";
+    if (/^(opening|closing)\s+balance$/i.test(descVal.trim())) {
+      continue;
+    }
+
     const refVal =
       refIdx >= 0 && row[refIdx]
         ? row[refIdx]!.toUpperCase()
-        : `CSV-${sha256Hex(lines[i]!).slice(0, 14).toUpperCase()}`;
+        : `CSV-${sha256Hex(rawLine).slice(0, 14).toUpperCase()}`;
 
     let direction: InboxDirection | null = null;
     let amount = new Decimal(0);
 
     if (debitIdx >= 0 && creditIdx >= 0) {
-      const deb = toDecimal((row[debitIdx] || "0").replace(/,/g, "") || "0");
-      const cred = toDecimal((row[creditIdx] || "0").replace(/,/g, "") || "0");
-      if (deb.gt(0)) {
+      const deb = trySafeDecimal(row[debitIdx]);
+      const cred = trySafeDecimal(row[creditIdx]);
+      if (deb && deb.gt(0)) {
         direction = InboxDirection.OUTFLOW;
         amount = deb;
-      } else if (cred.gt(0)) {
+      } else if (cred && cred.gt(0)) {
         direction = InboxDirection.INFLOW;
         amount = cred;
       }
     } else if (amtIdx >= 0) {
-      const rawAmt = toDecimal((row[amtIdx] || "0").replace(/,/g, "") || "0");
-      if (!rawAmt.isZero()) {
+      const rawAmt = trySafeDecimal(row[amtIdx]);
+      if (rawAmt && !rawAmt.isZero()) {
         direction = rawAmt.isNegative() ? InboxDirection.OUTFLOW : InboxDirection.INFLOW;
         amount = rawAmt.abs();
       }
@@ -391,8 +486,8 @@ function tryParseCsvStatement(rawText: string): ParsedTransactionCandidate[] | n
     const classified = classifyTransactionText(direction, descVal);
     results.push({
       sourceChannel: InboxSourceChannel.BANK_CSV,
-      rawContent: lines[i]!,
-      rawPayloadHash: sha256Hex(lines[i]!),
+      rawContent: rawLine,
+      rawPayloadHash: sha256Hex(rawLine),
       externalRef: refVal,
       direction,
       classification: classified.classification,
