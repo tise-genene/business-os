@@ -2,6 +2,9 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
+import { ErrorBanner } from "@/components/error-banner";
+import { apiRequest } from "@/lib/api-client";
+import type { NormalizedUiError } from "@/lib/error-mapper";
 
 interface Props {
   canReview: boolean;
@@ -69,15 +72,21 @@ export function TaxClient({
   const [ruleEffective, setRuleEffective] = useState(
     new Date().toISOString().slice(0, 10),
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<NormalizedUiError | string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   async function evaluateTax(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const res = await fetch("/api/tax", {
+    const result = await apiRequest<{
+      calculation: {
+        status: string;
+        taxAmountEtb?: string;
+        message: string;
+        rule?: { documentTitle: string };
+      };
+    }>("/api/tax", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "calculateTax",
         amountEtb: calcAmount,
@@ -86,15 +95,15 @@ export function TaxClient({
           taxpayerCategory === "UNSPECIFIED" ? "VAT_REGISTERED" : taxpayerCategory,
         asOfDate: calcDate,
       }),
+      fallbackError: "Could not evaluate tax rule.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Calculation failed");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
-    const c = data.calculation;
+    const c = result.data.calculation;
     setCalcResult(
-      c.status === "CALCULATED"
+      c.status === "CALCULATED" && c.rule
         ? `ETB ${c.taxAmountEtb} — ${c.message} (Source: ${c.rule.documentTitle})`
         : c.message,
     );
@@ -103,9 +112,18 @@ export function TaxClient({
   async function evaluateWhtRule(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const res = await fetch("/api/tax", {
+    const result = await apiRequest<{
+      evaluation: {
+        eligible: boolean;
+        ratePercent: string;
+        whtAmountEtb: string;
+        reason: string;
+        documentIdentifier?: string | null;
+        articleNumber?: string | null;
+        boundaryWarnings?: string[];
+      };
+    }>("/api/tax", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "evaluateWht",
         classification: "SUPPLIER_PAYMENT",
@@ -114,15 +132,17 @@ export function TaxClient({
         grossAmountEtb: whtAmount,
         transactionDate: whtDate,
       }),
+      fallbackError: "Could not evaluate WHT rule.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "WHT evaluation failed");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
-    const ev = data.evaluation;
+    const ev = result.data.evaluation;
     const warning =
-      ev.boundaryWarnings?.length > 0 ? ` ⚠ ${ev.boundaryWarnings.join(" ")}` : "";
+      ev.boundaryWarnings && ev.boundaryWarnings.length > 0
+        ? ` ⚠ ${ev.boundaryWarnings.join(" ")}`
+        : "";
     setWhtResult(
       `${ev.eligible ? `WHT ${ev.ratePercent}% = ETB ${ev.whtAmountEtb}` : "ETB 0.00 (Not Triggered)"} · ${ev.reason}${
         ev.documentIdentifier ? ` [Source: ${ev.documentIdentifier} ${ev.articleNumber ?? ""}]` : ""
@@ -133,9 +153,8 @@ export function TaxClient({
   async function proposeRule(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const res = await fetch("/api/tax", {
+    const result = await apiRequest("/api/tax", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "createRule",
         documentId: ruleDocId,
@@ -148,10 +167,10 @@ export function TaxClient({
         ratePercent: ruleRate,
         effectiveFrom: ruleEffective,
       }),
+      fallbackError: "Could not propose tax rule.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to propose tax rule");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setRuleCode("");
@@ -163,18 +182,17 @@ export function TaxClient({
 
   async function decideRule(taxRuleId: string, decision: "APPROVED" | "REJECTED") {
     setError(null);
-    const res = await fetch("/api/tax", {
+    const result = await apiRequest("/api/tax", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         taxRuleId,
         decision,
         notes: `Rule ${decision.toLowerCase()} in Tax & Compliance workspace.`,
       }),
+      fallbackError: "Could not update tax rule status.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to update rule");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setMessage(`Tax rule ${decision.toLowerCase()}.`);
@@ -191,11 +209,7 @@ export function TaxClient({
         </p>
       </div>
 
-      {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
-        </div>
-      ) : null}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
       {message ? (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
           {message}

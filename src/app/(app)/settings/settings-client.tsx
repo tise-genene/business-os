@@ -3,6 +3,9 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { ErrorBanner } from "@/components/error-banner";
+import { apiRequest } from "@/lib/api-client";
+import type { NormalizedUiError } from "@/lib/error-mapper";
 
 interface MemberRow {
   id: string;
@@ -73,15 +76,14 @@ export function SettingsClient({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRoleId, setInviteRoleId] = useState(roles[0]?.id ?? "");
   const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<NormalizedUiError | string | null>(null);
 
   async function handleUpdateOrg(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setMessage(null);
-    const res = await fetch("/api/organizations/current", {
+    const result = await apiRequest("/api/organizations/current", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: orgName,
         industry,
@@ -91,10 +93,10 @@ export function SettingsClient({
         tinNumber: tinNumber || null,
         taxpayerCategory,
       }),
+      fallbackError: "Could not update organization settings.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to update organization");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setMessage("Organization settings saved.");
@@ -105,14 +107,13 @@ export function SettingsClient({
     e.preventDefault();
     setError(null);
     setMessage(null);
-    const res = await fetch("/api/organizations/members", {
+    const result = await apiRequest("/api/organizations/members", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: inviteEmail, roleId: inviteRoleId }),
+      fallbackError: "Could not add member to organization.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to add member");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setInviteEmail("");
@@ -123,14 +124,13 @@ export function SettingsClient({
   async function handleRoleChange(membershipId: string, roleId: string) {
     setError(null);
     setMessage(null);
-    const res = await fetch("/api/organizations/members", {
+    const result = await apiRequest("/api/organizations/members", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ membershipId, roleId }),
+      fallbackError: "Could not assign member role.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to assign role");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setMessage("Role updated and recorded in audit log.");
@@ -156,11 +156,7 @@ export function SettingsClient({
         </Link>
       </div>
 
-      {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
-          {error}
-        </div>
-      ) : null}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
       {message ? (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
           {message}

@@ -3,6 +3,9 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Upload, CheckCircle2, AlertTriangle, Sparkles } from "lucide-react";
+import { ErrorBanner } from "@/components/error-banner";
+import { apiRequest } from "@/lib/api-client";
+import type { NormalizedUiError } from "@/lib/error-mapper";
 
 interface InboxItemRow {
   id: string;
@@ -67,7 +70,7 @@ export function CommandInboxClient({
   const [rawText, setRawText] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<NormalizedUiError | string | null>(null);
 
   const [classChoice, setClassChoice] = useState<Record<string, string>>({});
   const [supplyTypeChoice, setSupplyTypeChoice] = useState<Record<string, string>>({});
@@ -86,21 +89,23 @@ export function CommandInboxClient({
     setMessage(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/inbox", {
+      const result = await apiRequest<{
+        createdCount: number;
+        duplicatesSkipped: number;
+      }>("/api/inbox", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "ingest", rawText }),
+        fallbackError: "Could not read transactions from that input.",
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error?.message ?? "Failed to parse transactions");
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
       setRawText("");
       setMessage(
-        `Extracted ${data.createdCount} new transaction(s)` +
-          (data.duplicatesSkipped > 0
-            ? ` (${data.duplicatesSkipped} duplicate reference(s) skipped).`
+        `Extracted ${result.data.createdCount} new transaction(s)` +
+          (result.data.duplicatesSkipped > 0
+            ? ` (${result.data.duplicatesSkipped} duplicate reference(s) skipped).`
             : " into your review queue."),
       );
       router.refresh();
@@ -133,17 +138,15 @@ export function CommandInboxClient({
       return;
     }
 
-    const res = await fetch("/api/inbox", {
+    const result = await apiRequest("/api/inbox", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "post",
         inboxId: item.id,
         classification,
         supplyType: supplyTypeChoice[item.id] ?? "SERVICES",
         supplierStatus: supplierStatusChoice[item.id] ?? "UNKNOWN",
-        whtMode:
-          whtChoice[item.id] ?? "AUTO_FROM_RULE",
+        whtMode: whtChoice[item.id] ?? "AUTO_FROM_RULE",
         categoryAccountId:
           catChoice[item.id] ??
           expenseAccounts.find((a) => a.systemRole === "OPERATING_EXPENSE")?.id ??
@@ -155,10 +158,10 @@ export function CommandInboxClient({
         receiptReference: item.externalRef,
         allowDuplicateOverride,
       }),
+      fallbackError: "Could not post transaction to ledger.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to post transaction");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setMessage(
@@ -178,19 +181,18 @@ export function CommandInboxClient({
     }
     setError(null);
     setMessage(null);
-    const res = await fetch("/api/inbox", {
+    const result = await apiRequest("/api/inbox", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "reconcile",
         inboxId: item.id,
         matchedEntityType: item.matchedEntityType,
         matchedEntityId: item.matchedEntityId,
       }),
+      fallbackError: "Could not reconcile with existing record.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to reconcile record");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setMessage(
@@ -201,11 +203,15 @@ export function CommandInboxClient({
 
   async function handleIgnore(inboxId: string) {
     setError(null);
-    await fetch("/api/inbox", {
+    const result = await apiRequest("/api/inbox", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "ignore", inboxId }),
+      fallbackError: "Could not dismiss transaction.",
     });
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
     router.refresh();
   }
 
@@ -216,11 +222,7 @@ export function CommandInboxClient({
 
   return (
     <div className="space-y-6">
-      {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
-        </div>
-      ) : null}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
       {message ? (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
           {message}

@@ -2,6 +2,9 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
+import { ErrorBanner } from "@/components/error-banner";
+import { apiRequest } from "@/lib/api-client";
+import type { NormalizedUiError } from "@/lib/error-mapper";
 
 interface WhtPreview {
   eligible: boolean;
@@ -65,14 +68,13 @@ export function ExpensesClient({
     expenseAccounts[0]?.id ?? "",
   );
   const [cashAccountId, setCashAccountId] = useState(cashAccounts[0]?.id ?? "");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<NormalizedUiError | string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   async function runServerWhtEvaluation(): Promise<WhtPreview | null> {
     if (!amount || Number(amount) <= 0) return null;
-    const res = await fetch("/api/tax", {
+    const result = await apiRequest<{ evaluation: WhtPreview }>("/api/tax", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "evaluateWht",
         classification: "SUPPLIER_PAYMENT",
@@ -81,14 +83,14 @@ export function ExpensesClient({
         grossAmountEtb: amount,
         transactionDate: expenseDate,
       }),
+      fallbackError: "Could not evaluate Ethiopian statutory WHT rules.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to evaluate statutory WHT");
+    if (!result.ok) {
+      setError(result.error);
       return null;
     }
-    setWhtPreview(data.evaluation);
-    return data.evaluation as WhtPreview;
+    setWhtPreview(result.data.evaluation);
+    return result.data.evaluation;
   }
 
   async function submitExpense(e: React.FormEvent) {
@@ -108,9 +110,8 @@ export function ExpensesClient({
           : "WITHHELD_COMPLIANT"
         : "PAID_GROSS_WHT_GAP";
 
-    const res = await fetch("/api/finance", {
+    const result = await apiRequest("/api/finance", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "recordExpense",
         vendorName,
@@ -128,10 +129,10 @@ export function ExpensesClient({
         cashAccountId: expenseStatus === "PAID" ? cashAccountId : null,
         expenseDate,
       }),
+      fallbackError: "Could not record expense.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Failed to record expense");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setVendorName("");
@@ -158,11 +159,7 @@ export function ExpensesClient({
         </p>
       </div>
 
-      {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
-        </div>
-      ) : null}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
       {message ? (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
           {message}

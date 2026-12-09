@@ -3,13 +3,16 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ErrorBanner } from "@/components/error-banner";
+import { apiRequest } from "@/lib/api-client";
+import type { NormalizedUiError } from "@/lib/error-mapper";
 
 export default function RegisterPage() {
   const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<NormalizedUiError | string | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -17,20 +20,17 @@ export default function RegisterPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch("/api/auth/register", {
+      const result = await apiRequest("/api/auth/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fullName, email, password }),
+        fallbackError: "Could not complete registration.",
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error?.message ?? "Registration failed");
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
       router.push("/onboarding");
       router.refresh();
-    } catch {
-      setError("Network error during registration");
     } finally {
       setLoading(false);
     }
@@ -50,11 +50,7 @@ export default function RegisterPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {error ? (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-              {error}
-            </div>
-          ) : null}
+          <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
