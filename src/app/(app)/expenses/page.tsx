@@ -28,6 +28,14 @@ export default async function ExpensesPage() {
         description: e.description,
         categoryName: `${e.categoryAccount.code} ${e.categoryAccount.name}`,
         amountEtb: e.amountEtb.toString(),
+        whtRatePercent: e.whtRatePercent.toString(),
+        whtWithheldEtb: e.whtWithheldEtb.toString(),
+        netPaidEtb: e.netPaidEtb.toString(),
+        whtComplianceStatus: e.whtComplianceStatus,
+        supplierTin: e.supplierTin ?? null,
+        supplierStatus: e.supplierStatus,
+        supplyType: e.supplyType,
+        status: e.status,
         expenseDate: e.expenseDate.toISOString().slice(0, 10),
       }))}
       expenseAccounts={expenseAccounts.map((a) => ({

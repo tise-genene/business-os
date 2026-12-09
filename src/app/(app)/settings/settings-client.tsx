@@ -48,6 +48,8 @@ export function SettingsClient({
     name: string;
     slug: string;
     industry: string;
+    legalEntityType: string;
+    isWithholdingAgent: boolean;
     legalName: string;
     tinNumber: string;
     taxpayerCategory: string;
@@ -59,6 +61,10 @@ export function SettingsClient({
   const router = useRouter();
   const [orgName, setOrgName] = useState(organization.name);
   const [industry, setIndustry] = useState(organization.industry);
+  const [legalEntityType, setLegalEntityType] = useState(organization.legalEntityType);
+  const [isWithholdingAgent, setIsWithholdingAgent] = useState(
+    organization.isWithholdingAgent,
+  );
   const [legalName, setLegalName] = useState(organization.legalName);
   const [tinNumber, setTinNumber] = useState(organization.tinNumber);
   const [taxpayerCategory, setTaxpayerCategory] = useState(
@@ -79,6 +85,8 @@ export function SettingsClient({
       body: JSON.stringify({
         name: orgName,
         industry,
+        legalEntityType,
+        isWithholdingAgent,
         legalName: legalName || null,
         tinNumber: tinNumber || null,
         taxpayerCategory,
@@ -240,6 +248,36 @@ export function SettingsClient({
                 <option value="EXEMPT">Exempt</option>
               </select>
             </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Legal Entity Type
+              </label>
+              <select
+                disabled={!canUpdateOrg}
+                value={legalEntityType}
+                onChange={(e) => setLegalEntityType(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+              >
+                <option value="PLC">PLC (Private Limited Company)</option>
+                <option value="SC">Share Company (SC)</option>
+                <option value="SOLE_PROPRIETOR">Sole Proprietor</option>
+                <option value="PARTNERSHIP">Partnership</option>
+                <option value="NGO">NGO / Non-Profit</option>
+                <option value="GOVERNMENT">Government Body</option>
+              </select>
+            </div>
+            <label className="mt-6 flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                disabled={!canUpdateOrg}
+                checked={isWithholdingAgent}
+                onChange={(e) => setIsWithholdingAgent(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Designated Statutory Withholding Agent
+            </label>
           </div>
           {canUpdateOrg ? (
             <button

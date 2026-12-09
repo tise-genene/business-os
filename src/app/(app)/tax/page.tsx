@@ -36,11 +36,18 @@ export default async function TaxPage() {
         name: r.name,
         taxCategory: r.taxCategory,
         taxpayerCategory: r.taxpayerCategory,
+        transactionScope: r.transactionScope,
         ratePercent: r.ratePercent?.toString() ?? null,
+        thresholdEtb: r.thresholdEtb?.toString() ?? null,
+        thresholdOperator: r.thresholdOperator,
+        legalInterpretationStatus: r.legalInterpretationStatus,
+        boundaryNote: r.boundaryNote ?? null,
         effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
         effectiveTo: r.effectiveTo ? r.effectiveTo.toISOString().slice(0, 10) : null,
         approvalStatus: r.approvalStatus,
         documentTitle: r.document.title,
+        documentIdentifier: r.document.documentIdentifier ?? null,
+        articleNumber: r.provision?.articleNumber ?? null,
       }))}
       periods={periods.map((p) => ({
         id: p.id,

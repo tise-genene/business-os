@@ -54,6 +54,8 @@ export default async function SettingsPage() {
         name: organization.name,
         slug: organization.slug,
         industry: organization.industry,
+        legalEntityType: organization.legalEntityType,
+        isWithholdingAgent: organization.isWithholdingAgent,
         legalName: organization.legalName ?? "",
         tinNumber: organization.tinNumber ?? "",
         taxpayerCategory: organization.taxpayerCategory,

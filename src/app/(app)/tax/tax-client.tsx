@@ -15,11 +15,18 @@ interface Props {
     name: string;
     taxCategory: string;
     taxpayerCategory: string;
+    transactionScope: string;
     ratePercent: string | null;
+    thresholdEtb: string | null;
+    thresholdOperator: string;
+    legalInterpretationStatus: string;
+    boundaryNote: string | null;
     effectiveFrom: string;
     effectiveTo: string | null;
     approvalStatus: string;
     documentTitle: string;
+    documentIdentifier: string | null;
+    articleNumber: string | null;
   }>;
   periods: Array<{
     id: string;
@@ -45,6 +52,15 @@ export function TaxClient({
   const [calcCategory, setCalcCategory] = useState("VAT");
   const [calcDate, setCalcDate] = useState(new Date().toISOString().slice(0, 10));
   const [calcResult, setCalcResult] = useState<string | null>(null);
+  const [whtAmount, setWhtAmount] = useState("20001");
+  const [whtSupplyType, setWhtSupplyType] = useState<"GOODS" | "SERVICES" | "EXEMPT_NON_WHT">(
+    "GOODS",
+  );
+  const [whtSupplierStatus, setWhtSupplierStatus] = useState<
+    "TIN_AND_LICENSE" | "NO_TIN_OR_LICENSE" | "EXEMPT_MICRO_OR_GOV"
+  >("TIN_AND_LICENSE");
+  const [whtDate, setWhtDate] = useState(new Date().toISOString().slice(0, 10));
+  const [whtResult, setWhtResult] = useState<string | null>(null);
 
   const [ruleCode, setRuleCode] = useState("");
   const [ruleName, setRuleName] = useState("");
@@ -81,6 +97,36 @@ export function TaxClient({
       c.status === "CALCULATED"
         ? `ETB ${c.taxAmountEtb} — ${c.message} (Source: ${c.rule.documentTitle})`
         : c.message,
+    );
+  }
+
+  async function evaluateWhtRule(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const res = await fetch("/api/tax", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "evaluateWht",
+        classification: "SUPPLIER_PAYMENT",
+        supplyType: whtSupplyType,
+        supplierStatus: whtSupplierStatus,
+        grossAmountEtb: whtAmount,
+        transactionDate: whtDate,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data?.error?.message ?? "WHT evaluation failed");
+      return;
+    }
+    const ev = data.evaluation;
+    const warning =
+      ev.boundaryWarnings?.length > 0 ? ` ⚠ ${ev.boundaryWarnings.join(" ")}` : "";
+    setWhtResult(
+      `${ev.eligible ? `WHT ${ev.ratePercent}% = ETB ${ev.whtAmountEtb}` : "ETB 0.00 (Not Triggered)"} · ${ev.reason}${
+        ev.documentIdentifier ? ` [Source: ${ev.documentIdentifier} ${ev.articleNumber ?? ""}]` : ""
+      }${warning}`,
     );
   }
 
@@ -195,6 +241,57 @@ export function TaxClient({
         ) : null}
       </form>
 
+      <form
+        onSubmit={evaluateWhtRule}
+        className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+      >
+        <h2 className="text-sm font-semibold text-slate-900">
+          Statutory WHT Boundary & Agent Eligibility Simulator
+        </h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
+          <input
+            type="number"
+            step="0.01"
+            value={whtAmount}
+            onChange={(e) => setWhtAmount(e.target.value)}
+            placeholder="Gross ETB"
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+          />
+          <select
+            value={whtSupplyType}
+            onChange={(e) => setWhtSupplyType(e.target.value as typeof whtSupplyType)}
+            className="rounded-lg border border-slate-300 px-2 py-2 text-xs"
+          >
+            <option value="GOODS">Goods (&gt; ETB 20,000)</option>
+            <option value="SERVICES">Services (&gt; ETB 10,000)</option>
+            <option value="EXEMPT_NON_WHT">Exempt / Bank Charge</option>
+          </select>
+          <select
+            value={whtSupplierStatus}
+            onChange={(e) => setWhtSupplierStatus(e.target.value as typeof whtSupplierStatus)}
+            className="rounded-lg border border-slate-300 px-2 py-2 text-xs"
+          >
+            <option value="TIN_AND_LICENSE">Has Valid TIN & License</option>
+            <option value="NO_TIN_OR_LICENSE">No TIN / License (30%)</option>
+            <option value="EXEMPT_MICRO_OR_GOV">Exempt Supplier</option>
+          </select>
+          <input
+            type="date"
+            value={whtDate}
+            onChange={(e) => setWhtDate(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+          />
+          <button className="rounded-lg bg-[#1e4d9b] px-4 py-2 text-xs font-semibold text-white">
+            Simulate WHT Rule
+          </button>
+        </div>
+        {whtResult ? (
+          <div className="rounded-lg bg-slate-50 p-3 text-xs font-medium text-slate-800">
+            {whtResult}
+          </div>
+        ) : null}
+      </form>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <h2 className="mb-3 text-base font-semibold text-slate-900">
@@ -216,8 +313,21 @@ export function TaxClient({
                       {r.name} ({r.ruleCode})
                     </p>
                     <p className="text-slate-500">
-                      {r.taxCategory} · {r.ratePercent ?? "0"}% · Effective {r.effectiveFrom} · Source: {r.documentTitle}
+                      {r.taxCategory} · {r.transactionScope} · {r.ratePercent ?? "0"}%
+                      {r.thresholdEtb
+                        ? ` (${r.thresholdOperator === "GT" ? ">" : ">="} ETB ${r.thresholdEtb})`
+                        : ""}
+                      {" · "}Effective {r.effectiveFrom}
+                      {r.effectiveTo ? ` to ${r.effectiveTo}` : "+"}
                     </p>
+                    <p className="text-[11px] text-slate-500">
+                      Source: {r.documentIdentifier ?? ""} {r.documentTitle} {r.articleNumber ?? ""}
+                    </p>
+                    {r.legalInterpretationStatus === "UNRESOLVED_PROFESSIONAL_REVIEW" ? (
+                      <p className="mt-1 rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                        ⚠ Professional Review Needed: {r.boundaryNote}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">
