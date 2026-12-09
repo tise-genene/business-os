@@ -1,0 +1,335 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TaxpayerCategory {
+  UNSPECIFIED
+  VAT_REGISTERED
+  TOT_APPLICABLE
+  EXEMPT
+}
+
+enum CalendarPreference {
+  ETHIOPIAN_AND_GREGORIAN
+  GREGORIAN_ONLY
+  ETHIOPIAN_ONLY
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+}
+
+enum RegulatorySourceType {
+  WEBSITE
+  TELEGRAM_CHANNEL
+  LEGAL_REPOSITORY
+  API_FEED
+}
+
+enum Jurisdiction {
+  FEDERAL
+  ADDIS_ABABA
+  OROMIA
+  OTHER_REGIONAL
+}
+
+enum AuthorityLevel {
+  PRIMARY_LEGISLATION
+  REVENUE_AUTHORITY
+  MINISTRY_GUIDANCE
+  REGIONAL_BUREAU
+  CUSTOMS_AUTHORITY
+}
+
+enum SourceVerificationStatus {
+  UNVERIFIED
+  VERIFIED
+  SUSPENDED
+  REJECTED
+}
+
+enum CheckRunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  PARTIAL
+}
+
+enum ContentLanguage {
+  AMHARIC
+  ENGLISH
+  BILINGUAL
+  UNKNOWN
+}
+
+enum RegulatoryClassification {
+  PROCLAMATION
+  REGULATION
+  DIRECTIVE
+  AMENDMENT
+  DRAFT_LEGISLATION
+  OFFICIAL_ANNOUNCEMENT
+  FILING_INSTRUCTION
+  TAX_DEADLINE
+  ADMINISTRATIVE_NOTICE
+  EDUCATIONAL_GUIDANCE
+  GENERAL_NEWS
+  UNCLASSIFIED
+}
+
+enum PipelineStage {
+  DISCOVERED
+  INGESTED
+  EXTRACTED
+  CLASSIFIED
+  DEDUPLICATED
+  SOURCE_VERIFIED
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  FAILED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  NEEDS_LEGAL_COUNSEL
+}
+
+enum AlertSeverity {
+  CRITICAL
+  HIGH
+  NORMAL
+  INFORMATIONAL
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  passwordHash String
+  fullName     String
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  sessions              Session[]
+  memberships           Membership[]
+  auditEvents           AuditEvent[]
+  verifiedSources       RegulatorySource[]     @relation("SourceVerifier")
+  reviewedAnnouncements IngestedAnnouncement[] @relation("AnnouncementReviewer")
+  reviewedDocuments     RegulatoryDocument[]   @relation("DocumentReviewer")
+}
+
+model Organization {
+  id                   String             @id @default(cuid())
+  name                 String
+  slug                 String             @unique
+  legalName            String?
+  tinNumber            String?
+  taxpayerCategory     TaxpayerCategory   @default(UNSPECIFIED)
+  fiscalYearStartMonth Int                @default(7)
+  baseCurrency         String             @default("ETB")
+  calendarPreference   CalendarPreference @default(ETHIOPIAN_AND_GREGORIAN)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  roles       Role[]
+  memberships Membership[]
+  sessions    Session[]
+  auditEvents AuditEvent[]
+}
+
+model Role {
+  id             String       @id @default(cuid())
+  organizationId String
+  key            String
+  name           String
+  description    String?
+  permissions    String[]
+  isSystem       Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships  Membership[]
+
+  @@unique([organizationId, key])
+  @@index([organizationId])
+}
+
+model Membership {
+  id             String           @id @default(cuid())
+  organizationId String
+  userId         String
+  roleId         String
+  status         MembershipStatus @default(ACTIVE)
+  joinedAt       DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@index([organizationId, status])
+}
+
+model Session {
+  id                   String   @id @default(cuid())
+  userId               String
+  tokenHash            String   @unique
+  activeOrganizationId String?
+  expiresAt            DateTime
+  ipAddress            String?
+  userAgent            String?
+  createdAt            DateTime @default(now())
+
+  user               User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeOrganization Organization? @relation(fields: [activeOrganizationId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AuditEvent {
+  id             String   @id @default(cuid())
+  organizationId String?
+  actorUserId    String?
+  action         String
+  entityType     String
+  entityId       String
+  metadata       Json
+  ipAddress      String?
+  createdAt      DateTime @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?         @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([entityType, entityId])
+  @@index([actorUserId, createdAt])
+}
+
+model RegulatorySource {
+  id                         String                   @id @default(cuid())
+  name                       String
+  organizationName           String
+  sourceType                 RegulatorySourceType
+  officialWebsiteUrl         String?
+  telegramChannelUrl         String?
+  telegramHandle             String?
+  jurisdiction               Jurisdiction
+  topics                     String[]
+  authorityLevel             AuthorityLevel
+  verificationStatus         SourceVerificationStatus @default(UNVERIFIED)
+  verifiedByUserId           String?
+  verifiedAt                 DateTime?
+  verificationNotes          String?
+  monitoringFrequencyMinutes Int                      @default(360)
+  lastSuccessfulCheckAt      DateTime?
+  isActive                   Boolean                  @default(true)
+  createdAt                  DateTime                 @default(now())
+  updatedAt                  DateTime                 @updatedAt
+
+  verifiedBy    User?                  @relation("SourceVerifier", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
+  checkRuns     SourceCheckRun[]
+  announcements IngestedAnnouncement[]
+  documents     RegulatoryDocument[]
+
+  @@unique([name, sourceType])
+  @@index([verificationStatus, isActive])
+}
+
+model SourceCheckRun {
+  id              String         @id @default(cuid())
+  sourceId        String
+  startedAt       DateTime       @default(now())
+  finishedAt      DateTime?
+  status          CheckRunStatus @default(RUNNING)
+  itemsDiscovered Int            @default(0)
+  itemsNew        Int            @default(0)
+  errorMessage    String?
+
+  source RegulatorySource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId, startedAt])
+}
+
+model IngestedAnnouncement {
+  id                    String                   @id @default(cuid())
+  sourceId              String
+  externalMessageId     String?
+  sourceUrl             String?
+  publishedAt           DateTime?
+  rawText               String
+  language              ContentLanguage          @default(UNKNOWN)
+  contentHash           String
+  attachmentUrls        String[]
+  classification        RegulatoryClassification @default(UNCLASSIFIED)
+  pipelineStage         PipelineStage            @default(DISCOVERED)
+  reviewStatus          ReviewStatus             @default(PENDING)
+  reviewedByUserId      String?
+  reviewedAt            DateTime?
+  reviewNotes           String?
+  aiSummary             String?
+  detectedReferences    String[]
+  affectedTaxCategories String[]
+  severity              AlertSeverity            @default(NORMAL)
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  source     RegulatorySource     @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  reviewedBy User?                @relation("AnnouncementReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  documents  RegulatoryDocument[]
+
+  @@unique([sourceId, externalMessageId])
+  @@index([contentHash])
+  @@index([reviewStatus, createdAt])
+}
+
+model RegulatoryDocument {
+  id                   String                   @id @default(cuid())
+  announcementId       String?
+  sourceId             String
+  documentIdentifier   String?
+  title                String
+  jurisdiction         Jurisdiction
+  taxCategory          String
+  documentType         RegulatoryClassification
+  publicationDate      DateTime?
+  effectiveDate        DateTime?
+  expiryDate           DateTime?
+  storageKey           String?
+  originalUrl          String?
+  mimeType             String?
+  contentHash          String
+  extractedText        String?
+  versionNumber        Int                      @default(1)
+  supersedesDocumentId String?
+  reviewStatus         ReviewStatus             @default(PENDING)
+  reviewedByUserId     String?
+  reviewedAt           DateTime?
+  reviewNotes          String?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+
+  announcement       IngestedAnnouncement? @relation(fields: [announcementId], references: [id], onDelete: SetNull)
+  source             RegulatorySource      @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  reviewedBy         User?                 @relation("DocumentReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  supersedesDocument RegulatoryDocument?   @relation("DocumentSupersession", fields: [supersedesDocumentId], references: [id], onDelete: SetNull)
+  supersededBy       RegulatoryDocument[]  @relation("DocumentSupersession")
+
+  @@unique([sourceId, contentHash, versionNumber])
+  @@index([reviewStatus, effectiveDate])
+  @@index([documentIdentifier])
+}
