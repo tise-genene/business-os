@@ -29,6 +29,61 @@ enum TaxpayerCategory {
   EXEMPT
 }
 
+enum LegalEntityType {
+  PLC
+  SHARE_COMPANY
+  SOLE_PROPRIETOR
+  NGO
+  GOVERNMENT
+  OTHER
+}
+
+enum TaxTransactionScope {
+  ANY
+  GOODS
+  SERVICES
+}
+
+enum ThresholdOperator {
+  GT
+  GTE
+}
+
+enum LegalInterpretationStatus {
+  VERIFIED_STATUTORY
+  UNRESOLVED_PROFESSIONAL_REVIEW
+  PROVISIONAL_GUIDANCE
+}
+
+enum SupplierWhtStatus {
+  UNKNOWN
+  TIN_AND_LICENSE
+  NO_TIN_OR_LICENSE
+  EXEMPT_MICRO_OR_GOV
+}
+
+enum WhtSupplyType {
+  SERVICES
+  GOODS
+  EXEMPT_NON_WHT
+}
+
+enum TransactionClassification {
+  UNCERTAIN
+  CUSTOMER_RECEIPT
+  SUPPLIER_PAYMENT
+  INTERNAL_TRANSFER
+  LOAN_PROCEEDS
+  LOAN_REPAYMENT
+  OWNER_CONTRIBUTION
+  OWNER_WITHDRAWAL
+  CUSTOMER_REFUND
+  SUPPLIER_REFUND
+  TUTOR_OR_CONTRACTOR_PAYOUT
+  PAYROLL
+  BANK_CHARGE
+}
+
 enum CalendarPreference {
   ETHIOPIAN_AND_GREGORIAN
   GREGORIAN_ONLY
@@ -124,9 +179,39 @@ enum AccrualStatus {
 
 enum ExpenseStatus {
   DRAFT
+  COMMITTED
   APPROVED
   PAID
   VOID
+}
+
+enum WhtComplianceStatus {
+  NOT_APPLICABLE
+  WITHHELD_COMPLIANT
+  PAID_GROSS_WHT_GAP
+  MISSING_TIN_30_RISK
+  EXEMPT_SUPPLIER_OR_NON_AGENT
+  UNRESOLVED_REVIEW
+}
+
+enum InboxSourceChannel {
+  CBE_SMS
+  TELEBIRR_SMS
+  BANK_CSV
+  RECEIPT_TEXT
+  COPILOT_PROPOSAL
+}
+
+enum InboxDirection {
+  INFLOW
+  OUTFLOW
+}
+
+enum InboxItemStatus {
+  PENDING_REVIEW
+  POSTED
+  RECONCILED
+  IGNORED
 }
 
 enum AccountType {
@@ -290,6 +375,8 @@ model Organization {
   name                 String
   slug                 String             @unique
   industry             IndustryType       @default(GENERAL_SERVICES)
+  legalEntityType      LegalEntityType    @default(PLC)
+  isWithholdingAgent   Boolean            @default(true)
   legalName            String?
   tinNumber            String?
   taxpayerCategory     TaxpayerCategory   @default(UNSPECIFIED)
@@ -314,6 +401,7 @@ model Organization {
   paymentAllocations PaymentAllocation[]
   payeeAccruals      PayeeAccrual[]
   expenses           Expense[]
+  inboxTransactions  InboxTransaction[]
   accounts           Account[]
   journalEntries     JournalEntry[]
   journalLines       JournalEntryLine[]
@@ -529,6 +617,8 @@ model CashAccount {
   institutionName     String?
   accountNumberMasked String?
   glAccountId         String?
+  isRestricted        Boolean         @default(false)
+  restrictionReason   String?
   isActive            Boolean         @default(true)
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
@@ -633,25 +723,75 @@ model PayeeAccrual {
 }
 
 model Expense {
-  id                String        @id @default(cuid())
-  organizationId    String
-  vendorName        String
-  categoryAccountId String
-  cashAccountId     String?
-  expenseDate       DateTime      @db.Date
-  description       String
-  amountEtb         Decimal       @db.Decimal(19, 4)
-  taxEtb            Decimal       @default(0) @db.Decimal(19, 4)
-  status            ExpenseStatus @default(APPROVED)
-  journalEntryId    String?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  id                  String              @id @default(cuid())
+  organizationId      String
+  idempotencyKey      String?
+  vendorName          String
+  supplierTin         String?
+  supplierStatus      SupplierWhtStatus   @default(UNKNOWN)
+  supplyType          WhtSupplyType       @default(SERVICES)
+  receiptReference    String?
+  categoryAccountId   String
+  cashAccountId       String?
+  expenseDate         DateTime            @db.Date
+  description         String
+  amountEtb           Decimal             @db.Decimal(19, 4)
+  taxEtb              Decimal             @default(0) @db.Decimal(19, 4)
+  whtRuleId           String?
+  whtRatePercent      Decimal             @default(0) @db.Decimal(7, 4)
+  whtWithheldEtb      Decimal             @default(0) @db.Decimal(19, 4)
+  netPaidEtb          Decimal             @default(0) @db.Decimal(19, 4)
+  whtComplianceStatus WhtComplianceStatus @default(NOT_APPLICABLE)
+  status              ExpenseStatus       @default(APPROVED)
+  journalEntryId      String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
 
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   categoryAccount Account      @relation("ExpenseCategoryAccount", fields: [categoryAccountId], references: [id], onDelete: Restrict)
   cashAccount     CashAccount? @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
+  whtRule         TaxRule?     @relation(fields: [whtRuleId], references: [id], onDelete: SetNull)
 
+  @@unique([organizationId, idempotencyKey])
   @@index([organizationId, expenseDate, status])
+  @@index([organizationId, whtComplianceStatus])
+}
+
+model InboxTransaction {
+  id                       String                    @id @default(cuid())
+  organizationId           String
+  sourceChannel            InboxSourceChannel
+  rawContent               String
+  rawPayloadHash           String?
+  externalRef              String?
+  direction                InboxDirection
+  classification           TransactionClassification @default(UNCERTAIN)
+  classificationConfidence Decimal                   @default(0) @db.Decimal(5, 4)
+  classificationReason     String?
+  counterpartyName         String
+  amountEtb                Decimal                   @db.Decimal(19, 4)
+  occurredAt               DateTime
+  suggestedCategoryRole    String                    @default("OPERATING_EXPENSE")
+  whtFlag                  String                    @default("NONE")
+  whtRuleId                String?
+  suggestedWht3Etb         Decimal                   @default(0) @db.Decimal(19, 4)
+  suggestedWht30Etb        Decimal                   @default(0) @db.Decimal(19, 4)
+  whtComplianceNote        String?
+  matchedEntityType        String?
+  matchedEntityId          String?
+  matchConfidence          Decimal?                  @db.Decimal(5, 4)
+  matchReasons             String[]
+  status                   InboxItemStatus           @default(PENDING_REVIEW)
+  postedJournalEntryId     String?
+  createdByUserId          String
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, externalRef])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, classification])
 }
 
 model Account {
@@ -862,31 +1002,39 @@ model LegalProvision {
 }
 
 model TaxRule {
-  id                String               @id @default(cuid())
-  documentId        String
-  provisionId       String?
-  ruleCode          String
-  name              String
-  taxCategory       String
-  taxpayerCategory  TaxpayerCategory
-  calculationMethod TaxCalculationMethod
-  ratePercent       Decimal?             @db.Decimal(7, 4)
-  thresholdEtb      Decimal?             @db.Decimal(19, 4)
-  effectiveFrom     DateTime             @db.Date
-  effectiveTo       DateTime?            @db.Date
-  approvalStatus    ReviewStatus         @default(PENDING)
-  approvedByUserId  String?
-  approvedAt        DateTime?
-  notes             String?
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
+  id                        String                    @id @default(cuid())
+  documentId                String
+  provisionId               String?
+  ruleCode                  String
+  name                      String
+  taxCategory               String
+  taxpayerCategory          TaxpayerCategory
+  transactionScope          TaxTransactionScope       @default(ANY)
+  thresholdOperator         ThresholdOperator         @default(GT)
+  requiresSupplierTin       Boolean?
+  withholdingAgentOnly      Boolean                   @default(false)
+  legalInterpretationStatus LegalInterpretationStatus @default(VERIFIED_STATUTORY)
+  boundaryNote              String?
+  calculationMethod         TaxCalculationMethod
+  ratePercent               Decimal?                  @db.Decimal(7, 4)
+  thresholdEtb              Decimal?                  @db.Decimal(19, 4)
+  effectiveFrom             DateTime                  @db.Date
+  effectiveTo               DateTime?                 @db.Date
+  approvalStatus            ReviewStatus              @default(PENDING)
+  approvedByUserId          String?
+  approvedAt                DateTime?
+  notes                     String?
+  createdAt                 DateTime                  @default(now())
+  updatedAt                 DateTime                  @updatedAt
 
   document   RegulatoryDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
   provision  LegalProvision?    @relation(fields: [provisionId], references: [id], onDelete: SetNull)
   approvedBy User?              @relation("TaxRuleApprover", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  expenses   Expense[]
 
   @@unique([ruleCode, effectiveFrom])
   @@index([taxCategory, taxpayerCategory, approvalStatus, effectiveFrom])
+  @@index([taxCategory, transactionScope, effectiveFrom])
 }
 
 model TaxPeriod {
