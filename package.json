@@ -8,6 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "verify:invariants": "node scripts/verify-invariants.mjs",
+    "verify": "node scripts/verify-invariants.mjs && npm run typecheck && npm run lint",
     "test": "vitest run",
     "test:watch": "vitest",
     "db:migrate": "prisma migrate dev",
