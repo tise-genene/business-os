@@ -9,6 +9,10 @@ const envSchema = z.object({
     .default("dev-only-replace-with-32-plus-char-random-secret"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PRIVATE_STORAGE_DIR: z.string().default("./storage/private"),
+  GEMINI_API_KEY: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_BASE_URL: z.string().optional(),
+  COPILOT_MODEL: z.string().optional(),
 });
 
 export type ServerEnv = z.infer<typeof envSchema>;
@@ -26,6 +30,10 @@ export function getServerEnv(): ServerEnv {
     SESSION_SECRET: process.env.SESSION_SECRET,
     NODE_ENV: process.env.NODE_ENV,
     PRIVATE_STORAGE_DIR: process.env.PRIVATE_STORAGE_DIR,
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    OPENAI_BASE_URL: process.env.OPENAI_BASE_URL,
+    COPILOT_MODEL: process.env.COPILOT_MODEL,
   });
 
   if (!parsed.success) {
