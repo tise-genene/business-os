@@ -2,48 +2,88 @@ import { RegulatorySourceType, SourceVerificationStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { fetchAndIngestPublicTelegramChannel } from "./telegram-adapter";
+import { fetchAndIngestWebSource } from "./web-adapter";
 
-async function main() {
-  logger.info("Starting standalone regulatory monitor check");
-
+export async function runAllVerifiedMonitors() {
   const sources = await prisma.regulatorySource.findMany({
     where: {
       isActive: true,
       verificationStatus: SourceVerificationStatus.VERIFIED,
-      sourceType: RegulatorySourceType.TELEGRAM_CHANNEL,
     },
+    orderBy: { name: "asc" },
   });
 
-  if (sources.length === 0) {
-    logger.info("No active VERIFIED Telegram channels configured for automated polling.");
-    return;
-  }
+  const summary: Array<{
+    sourceId: string;
+    name: string;
+    sourceType: string;
+    status: "SUCCEEDED" | "FAILED";
+    itemsDiscovered?: number;
+    itemsNew?: number;
+    documentsDownloaded?: number;
+    error?: string;
+  }> = [];
 
   for (const source of sources) {
     try {
-      const result = await fetchAndIngestPublicTelegramChannel(source.id);
-      logger.info("Completed Telegram source check", {
-        sourceId: source.id,
-        name: source.name,
-        ...result,
-      });
+      if (source.sourceType === RegulatorySourceType.TELEGRAM_CHANNEL) {
+        const res = await fetchAndIngestPublicTelegramChannel(source.id);
+        summary.push({
+          sourceId: source.id,
+          name: source.name,
+          sourceType: source.sourceType,
+          status: "SUCCEEDED",
+          itemsDiscovered: res.itemsDiscovered,
+          itemsNew: res.itemsNew,
+        });
+      } else if (
+        source.sourceType === RegulatorySourceType.WEBSITE ||
+        source.sourceType === RegulatorySourceType.LEGAL_REPOSITORY
+      ) {
+        const res = await fetchAndIngestWebSource(source.id);
+        summary.push({
+          sourceId: source.id,
+          name: source.name,
+          sourceType: source.sourceType,
+          status: "SUCCEEDED",
+          itemsDiscovered: res.itemsDiscovered,
+          itemsNew: res.itemsNew,
+          documentsDownloaded: res.documentsDownloaded,
+        });
+      }
     } catch (err) {
-      logger.error("Telegram source check failed", {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      logger.warn("Regulatory source check failed", {
         sourceId: source.id,
         name: source.name,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMsg,
+      });
+      summary.push({
+        sourceId: source.id,
+        name: source.name,
+        sourceType: source.sourceType,
+        status: "FAILED",
+        error: errorMsg,
       });
     }
   }
+
+  return summary;
 }
 
-main()
-  .catch((err) => {
-    logger.error("Regulatory CLI fatal error", {
-      error: err instanceof Error ? err.message : String(err),
+if (require.main === module) {
+  logger.info("Starting standalone regulatory monitor check");
+  runAllVerifiedMonitors()
+    .then((res) => {
+      console.log(JSON.stringify(res, null, 2));
+    })
+    .catch((err) => {
+      logger.error("Regulatory CLI fatal error", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
     });
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+}
