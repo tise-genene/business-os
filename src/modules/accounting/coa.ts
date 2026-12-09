@@ -33,6 +33,13 @@ export const DEFAULT_ETHIOPIAN_COA: DefaultAccountTemplate[] = [
     systemRole: "BANK_DEFAULT",
   },
   {
+    code: "1030",
+    name: "Restricted & Reserved Funds (ETB)",
+    type: AccountType.ASSET,
+    normalBalance: NormalBalance.DEBIT,
+    systemRole: "CASH_RESTRICTED",
+  },
+  {
     code: "1100",
     name: "Accounts Receivable",
     type: AccountType.ASSET,
@@ -61,11 +68,25 @@ export const DEFAULT_ETHIOPIAN_COA: DefaultAccountTemplate[] = [
     systemRole: "TAX_PAYABLE",
   },
   {
+    code: "2040",
+    name: "Loans & Borrowings Payable",
+    type: AccountType.LIABILITY,
+    normalBalance: NormalBalance.CREDIT,
+    systemRole: "LOANS_PAYABLE",
+  },
+  {
     code: "3000",
     name: "Owner's Capital & Retained Equity",
     type: AccountType.EQUITY,
     normalBalance: NormalBalance.CREDIT,
     systemRole: "EQUITY_CAPITAL",
+  },
+  {
+    code: "3010",
+    name: "Owner Withdrawals & Drawings",
+    type: AccountType.EQUITY,
+    normalBalance: NormalBalance.DEBIT,
+    systemRole: "OWNER_DRAWINGS",
   },
   {
     code: "4010",
@@ -108,6 +129,13 @@ export const DEFAULT_ETHIOPIAN_COA: DefaultAccountTemplate[] = [
     type: AccountType.EXPENSE,
     normalBalance: NormalBalance.DEBIT,
     systemRole: "MARKETING_EXPENSE",
+  },
+  {
+    code: "5050",
+    name: "Bank Charges & Transaction Fees",
+    type: AccountType.EXPENSE,
+    normalBalance: NormalBalance.DEBIT,
+    systemRole: "BANK_CHARGES_EXPENSE",
   },
   {
     code: "5090",
