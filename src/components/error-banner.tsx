@@ -40,6 +40,11 @@ export function ErrorBanner({ error, onDismiss }: ErrorBannerProps) {
                 Tip: {uiError.hint}
               </p>
             ) : null}
+            {uiError.requestId ? (
+              <p className="font-mono text-[10px] text-red-500">
+                Reference ID: {uiError.requestId}
+              </p>
+            ) : null}
           </div>
         </div>
         {onDismiss ? (

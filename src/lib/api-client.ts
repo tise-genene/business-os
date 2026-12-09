@@ -3,6 +3,9 @@ import { normalizeErrorToUi, type NormalizedUiError } from "./error-mapper";
 export interface ApiErrorEnvelope {
   error?: {
     code?: string;
+    severity?: NormalizedUiError["severity"];
+    fingerprint?: string;
+    requestId?: string;
     message?: string;
     userTitle?: string;
     userMessage?: string;
@@ -26,10 +29,15 @@ export function toClientUiError(
   payload: ApiErrorEnvelope | null,
   statusCode: number,
   fallbackMessage: string,
+  headerRequestId?: string | null,
 ): NormalizedUiError {
+  const requestId = payload?.error?.requestId ?? headerRequestId ?? undefined;
   if (payload?.error?.userMessage) {
     return {
       code: payload.error.code ?? "ERROR",
+      severity: payload.error.severity ?? "LOW",
+      fingerprint: payload.error.fingerprint ?? "client",
+      ...(requestId ? { requestId } : {}),
       title: payload.error.userTitle ?? "Action could not be completed",
       message: payload.error.userMessage,
       hint: payload.error.hint,
@@ -43,6 +51,7 @@ export function toClientUiError(
     hint: payload?.error?.hint,
     details: payload?.error?.details,
     statusCode,
+    requestId,
     fallbackMessage,
   });
 }
@@ -68,7 +77,12 @@ export async function apiRequest<T>(
     if (!res.ok) {
       return {
         ok: false,
-        error: toClientUiError(data, res.status, fallbackError),
+        error: toClientUiError(
+          data,
+          res.status,
+          fallbackError,
+          res.headers.get("x-request-id"),
+        ),
       };
     }
     return { ok: true, data: (data ?? ({} as T)) };

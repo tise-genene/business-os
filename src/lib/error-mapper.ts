@@ -1,5 +1,14 @@
+import {
+  classifyErrorSeverity,
+  computeErrorFingerprint,
+  type ErrorSeverity,
+} from "./error-classification";
+
 export interface NormalizedUiError {
   code: string;
+  severity: ErrorSeverity;
+  fingerprint: string;
+  requestId?: string;
   title: string;
   message: string;
   hint?: string;
@@ -114,12 +123,16 @@ export function normalizeErrorToUi(input: {
   hint?: string;
   details?: unknown;
   statusCode?: number;
+  requestId?: string;
+  area?: string;
   fallbackTitle?: string;
   fallbackMessage?: string;
 }): NormalizedUiError {
   const code = input.code ?? "ERROR";
   const rawMessage = (input.message ?? "").trim();
   const fieldErrors = extractFieldErrors(input.details);
+  const severity = classifyErrorSeverity(code, input.statusCode);
+  const fingerprint = computeErrorFingerprint(code, rawMessage, input.area ?? "app");
 
   if (fieldErrors) {
     const summaryParts = Object.entries(fieldErrors)
@@ -127,6 +140,9 @@ export function normalizeErrorToUi(input: {
       .map(([field, errs]) => `${humanizeFieldName(field)}: ${errs[0]}`);
     return {
       code,
+      severity,
+      fingerprint,
+      ...(input.requestId ? { requestId: input.requestId } : {}),
       title: input.fallbackTitle ?? "Please check the highlighted fields",
       message:
         summaryParts.length > 0
@@ -142,6 +158,9 @@ export function normalizeErrorToUi(input: {
       const mapped = rule.build(rawMessage);
       return {
         code,
+        severity,
+        fingerprint,
+        ...(input.requestId ? { requestId: input.requestId } : {}),
         title: mapped.title ?? "Action could not be completed",
         message: mapped.message ?? rawMessage,
         hint: input.hint ?? mapped.hint,
@@ -157,13 +176,16 @@ export function normalizeErrorToUi(input: {
   if (looksTechnical || input.statusCode === 500) {
     return {
       code: code === "ERROR" ? "INTERNAL_ERROR" : code,
+      severity: "CRITICAL",
+      fingerprint,
+      ...(input.requestId ? { requestId: input.requestId } : {}),
       title: "Something went wrong on our side",
       message:
         input.fallbackMessage ??
         "The request could not be completed right now. No partial ledger changes were saved.",
       hint:
         input.hint ??
-        "Try again in a moment, or check the server logs if the issue keeps happening.",
+        "Try again in a moment, or share the Reference ID with support if it persists.",
     };
   }
 
@@ -182,6 +204,9 @@ export function normalizeErrorToUi(input: {
 
   return {
     code,
+    severity,
+    fingerprint,
+    ...(input.requestId ? { requestId: input.requestId } : {}),
     title: defaultTitle,
     message: rawMessage || input.fallbackMessage || "Please review your inputs and try again.",
     ...(input.hint ? { hint: input.hint } : {}),
