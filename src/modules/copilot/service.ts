@@ -468,7 +468,11 @@ export async function askCopilot(
     take: 8,
   });
   const recentExpenseProposals = await prisma.copilotProposedAction.findMany({
-    where: { sessionId: session.id, actionType: "RECORD_EXPENSE" },
+    where: {
+      organizationId: ctx.organizationId,
+      sessionId: session.id,
+      actionType: "RECORD_EXPENSE",
+    },
     orderBy: { createdAt: "desc" },
     take: 1,
   });
