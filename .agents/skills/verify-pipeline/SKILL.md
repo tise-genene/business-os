@@ -18,7 +18,7 @@ Never claim checks pass without running all relevant gates against the current s
    ```powershell
    npm run verify
    ```
-3. **Run the full Vitest integration suite against `eagle_pathway_test` ONLY** (PowerShell 5.1 uses `;` not `&&`; `resetTestDatabase` refuses `eagle_pathway_dev`):
+3. **Run the full Vitest suite (architecture fitness, API contracts, AI evals, data quality, and accounting/tax tests) against `eagle_pathway_test` ONLY** (PowerShell 5.1 uses `;` not `&&`; `resetTestDatabase` refuses `eagle_pathway_dev`):
    ```powershell
    $env:DATABASE_URL="postgresql://eagle@localhost:55432/eagle_pathway_test?schema=public"; npx vitest run
    ```
