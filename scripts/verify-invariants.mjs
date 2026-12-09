@@ -46,6 +46,17 @@ function rel(rootDir, filePath) {
   return path.relative(rootDir, filePath).replaceAll("\\", "/");
 }
 
+function hasRuntimeImport(content, modulePattern) {
+  const importRegex = /^import\s+(?!type\s)[^;]*from\s+["']([^"']+)["']/gm;
+  let match;
+  while ((match = importRegex.exec(content)) !== null) {
+    if (modulePattern.test(match[1] ?? "")) {
+      return match[1];
+    }
+  }
+  return null;
+}
+
 export function runInvariantChecks(rootDir = process.cwd()) {
   const violations = [];
 
@@ -77,49 +88,99 @@ export function runInvariantChecks(rootDir = process.cwd()) {
     }
   }
 
-  // 3. Scan UI files (src/app, src/components) for client-side financial math, DB imports, or hardcoded tax percentages
-  const uiFiles = [
+  // 3. UI & Component Boundary Checks (src/app, src/components)
+  const appAndComponentFiles = [
     ...walkFiles(path.join(rootDir, "src", "app"), [".ts", ".tsx"]),
     ...walkFiles(path.join(rootDir, "src", "components"), [".ts", ".tsx"]),
-  ].filter((f) => !rel(rootDir, f).startsWith("src/app/api/"));
+  ];
 
-  for (const file of uiFiles) {
+  for (const file of appAndComponentFiles) {
     const r = rel(rootDir, file);
     const content = fs.readFileSync(file, "utf8");
     const lines = content.split(/\r?\n/);
+    const isApiRoute = r.startsWith("src/app/api/");
     const isClient =
       lines[0]?.includes('"use client"') || lines[0]?.includes("'use client'");
 
-    if (isClient && /@\/lib\/db/.test(content)) {
-      violations.push(`${r}: Client component must never import '@/lib/db'.`);
+    if (isClient || r.startsWith("src/components/")) {
+      const badDb = hasRuntimeImport(content, /^@\/lib\/db/);
+      if (badDb) {
+        violations.push(`${r}: Client/component file must never import '@/lib/db'.`);
+      }
+      const badModule = hasRuntimeImport(content, /^@\/modules\//);
+      if (badModule) {
+        violations.push(
+          `${r}: Client/component file must not import domain module '${badModule}' directly at runtime.`,
+        );
+      }
+      const badNode = hasRuntimeImport(content, /^node:/);
+      if (badNode) {
+        violations.push(
+          `${r}: Client/component file must not import Node builtin '${badNode}'.`,
+        );
+      }
     }
 
-    lines.forEach((line, idx) => {
-      const ln = idx + 1;
-      // Disallow floating-point monetary or percentage arithmetic in UI
-      if (
-        /\*\s*(0\.03|0\.02|0\.15|0\.30?|3|15|30)\s*(\/\s*100)?\b/.test(line) &&
-        /(wht|vat|tax|amount|etb|gross|net|total|rate|commission)/i.test(line)
-      ) {
-        violations.push(
-          `${r}:${ln}: Detected client-side tax/monetary calculation (${line.trim()}). Delegate math to server Decimal services.`,
-        );
-      }
-      if (
-        /(gross|amount|wht|vat|net|price|balance).*(parseFloat|Number\().*(\*|\/)/i.test(
-          line,
-        )
-      ) {
-        violations.push(
-          `${r}:${ln}: Detected floating-point monetary math in UI (${line.trim()}).`,
-        );
-      }
-    });
+    if (!isApiRoute) {
+      lines.forEach((line, idx) => {
+        const ln = idx + 1;
+        if (
+          /\*\s*(0\.03|0\.02|0\.15|0\.30?|3|15|30)\s*(\/\s*100)?\b/.test(line) &&
+          /(wht|vat|tax|amount|etb|gross|net|total|rate|commission)/i.test(line)
+        ) {
+          violations.push(
+            `${r}:${ln}: Detected client-side tax/monetary calculation (${line.trim()}). Delegate math to server Decimal services.`,
+          );
+        }
+        if (
+          /(gross|amount|wht|vat|net|price|balance).*(parseFloat|Number\().*(\*|\/)/i.test(
+            line,
+          )
+        ) {
+          violations.push(
+            `${r}:${ln}: Detected floating-point monetary math in UI (${line.trim()}).`,
+          );
+        }
+      });
+    }
   }
 
-  // 4. Scan src/ for ledger immutability, raw SQL safety, hardcoded tax rules, and tenant isolation
+  // 4. Module Layer Dependency Boundaries
+  const libFiles = walkFiles(path.join(rootDir, "src", "lib"), [".ts", ".tsx"]);
+  for (const file of libFiles) {
+    const r = rel(rootDir, file);
+    const content = fs.readFileSync(file, "utf8");
+    const badApp = hasRuntimeImport(content, /^@\/app\//);
+    if (badApp) {
+      violations.push(`${r}: Foundation helper must not import from '${badApp}'.`);
+    }
+    if (r !== "src/lib/api-contracts.ts") {
+      const badModule = hasRuntimeImport(content, /^@\/modules\//);
+      if (badModule) {
+        violations.push(
+          `${r}: Shared lib helper must not import from domain module '${badModule}' (except src/lib/api-contracts.ts).`,
+        );
+      }
+    }
+  }
+
+  const moduleFiles = walkFiles(path.join(rootDir, "src", "modules"), [".ts"]);
+  for (const file of moduleFiles) {
+    const r = rel(rootDir, file);
+    const content = fs.readFileSync(file, "utf8");
+    const badAppOrComp = hasRuntimeImport(content, /^@\/(app|components)\//);
+    if (badAppOrComp) {
+      violations.push(
+        `${r}: Domain module must not depend upward on UI/routes ('${badAppOrComp}').`,
+      );
+    }
+  }
+
+  // 5. Financial Write Authority, Ledger Immutability, SQL Safety, Hardcoded Tax Constants
   const srcFiles = walkFiles(path.join(rootDir, "src"), [".ts", ".tsx"]);
   const allowedReverseFile = "src/modules/accounting/journal.ts";
+  const allowedFinanceService = "src/modules/finance/service.ts";
+  const allowedOpsService = "src/modules/operations/service.ts";
 
   for (const file of srcFiles) {
     const r = rel(rootDir, file);
@@ -129,7 +190,6 @@ export function runInvariantChecks(rootDir = process.cwd()) {
     lines.forEach((line, idx) => {
       const ln = idx + 1;
 
-      // Immutability of posted ledger & audit records
       if (
         /\.(journalEntryLine|auditEvent)\.(update|updateMany|delete|deleteMany)\(/.test(
           line,
@@ -150,14 +210,32 @@ export function runInvariantChecks(rootDir = process.cwd()) {
         );
       }
 
-      // Raw SQL injection guard in production code
+      // Direct financial table write guards (must go through authorized accounting/finance/operations services)
+      if (/\.journalEntry(?:Line)?\.create\(/.test(line) && r !== allowedReverseFile) {
+        violations.push(
+          `${r}:${ln}: Direct JournalEntry/Line creation forbidden outside ${allowedReverseFile}.`,
+        );
+      }
+      if (
+        /\.(payment|paymentAllocation|customerInvoice|expense)\.create\(/.test(line) &&
+        r !== allowedFinanceService
+      ) {
+        violations.push(
+          `${r}:${ln}: Direct financial record creation forbidden outside ${allowedFinanceService}.`,
+        );
+      }
+      if (/\.payeeAccrual\.create\(/.test(line) && r !== allowedOpsService) {
+        violations.push(
+          `${r}:${ln}: Direct PayeeAccrual creation forbidden outside ${allowedOpsService}.`,
+        );
+      }
+
       if (/\$(executeRawUnsafe|queryRawUnsafe)\b/.test(line)) {
         violations.push(
           `${r}:${ln}: Unsafe raw SQL method detected in src/. Use parameterized Prisma queries.`,
         );
       }
 
-      // No hardcoded WHT thresholds in src/modules (must read versioned TaxRule from DB)
       if (
         r.startsWith("src/modules/") &&
         !r.endsWith("wht-engine.ts") &&
@@ -170,8 +248,7 @@ export function runInvariantChecks(rootDir = process.cwd()) {
     });
   }
 
-  // 5. Mandatory Tenant Scoping Check across domain modules
-  const moduleFiles = walkFiles(path.join(rootDir, "src", "modules"), [".ts"]);
+  // 6. Mandatory Tenant Scoping Check across domain modules
   const exemptTenantFiles = new Set([
     "src/modules/identity/auth.ts",
     "src/modules/identity/organization.ts",
