@@ -37,7 +37,11 @@ Internal financial, operational, and regulatory intelligence operating system fo
 ### Quick Start
 
 1. Copy `.env.example` to `.env` (and `.env.test` for automated integration tests).
-2. Ensure an isolated PostgreSQL database is running and `DATABASE_URL` points to it.
+2. Ensure the isolated PostgreSQL 16 cluster is running (on this machine, an isolated cluster was initialized in `.local/pgdata` on port `55432` with `eagle_pathway_dev` and `eagle_pathway_test`):
+   ```powershell
+   pg_ctl -D .local/pgdata -l .local/postgres.log -o "-p 55432" start
+   ```
+   (Stop it when finished with `pg_ctl -D .local/pgdata stop`.)
 3. Install dependencies:
    ```bash
    npm install
