@@ -1,41 +1,27 @@
 # Implementation Roadmap
 
 ## Phase 0: Discovery & Architecture (Complete)
-- Workspace inspection, domain modeling, security model, ADR documentation, and initial verification of official Ethiopian regulatory institutions.
+- Workspace inspection, domain modeling, security model, ADR documentation, and verification of official Ethiopian regulatory institutions.
 
-## Phase 1: Production Foundation & Initial Regulatory Registry (Current Milestone)
+## Phase 1: Production Foundation (Complete)
 - Next.js App Router + strict TypeScript + Tailwind CSS (`#1E4D9B` / `#C9A84C`).
 - Isolated PostgreSQL 16 + Prisma schema & migrations.
-- Authentication (register/login/logout/session), Organization creation, Membership & Role assignment, RBAC permission enforcement.
-- Tenant isolation enforcement and automated tests.
-- Append-only `AuditEvent` infrastructure.
-- Clean application shell with navigation for all core business areas + empty states.
-- Initial Ethiopian Regulatory Source Registry (`mor.gov.et`, `justice.gov.et`, `mofed.gov.et`, `aacarb.gov.et`, `orb.gov.et`, `ecc.gov.et`, and flagged Telegram channels requiring explicit verification) plus initial review workspace & document provenance schema.
+- Authentication, Organization creation, Membership & Role assignment, RBAC, tenant isolation tests, and append-only `AuditEvent` infrastructure.
 
-## Phase 2: Eagle Pathway Operations & Commercial Finance
-- Students, Guardians, Tutors, Tutoring Arrangements, Lesson Schedules, Attendance & Completed Lessons.
-- Customer Invoices, Payment recording with duplicate protection, Unearned Revenue vs. Earned Revenue tracking.
-- Effective-dated `CommissionPolicy`, Tutor Compensation accruals, Payout batches, Operating Expenses.
+## Phase 2: Eagle Pathway Operations & Commercial Finance (Complete)
+- Guardians, Students, Tutors, Tutoring Arrangements, Scheduled Lessons, and Attendance Verification.
+- Customer Invoices, idempotent ETB Payments (`Cash != Revenue`), effective-dated `CommissionPolicy` splits, Tutor Compensation accruals & payouts, and Operating Expenses.
 
-## Phase 3: Double-Entry Accounting Foundation
-- Ethiopian-friendly Chart of Accounts template.
-- Automated & manual double-entry Journal Posting (`sum(debits) == sum(credits)`).
-- Reversing/adjusting entries (no silent edits/deletions).
-- General Ledger, Trial Balance, P&L, Balance Sheet, Cash Flow report.
-- Ethiopian Calendar + Gregorian dual date presentation.
+## Phase 3: Double-Entry Accounting Foundation (Complete)
+- Seeded Ethiopian Education Services Chart of Accounts (`1010`–`5090`).
+- Balanced `JournalEntry` posting (`DECIMAL(19, 4)`, `Decimal.js`), immutable posted entries with traceable reversals, Trial Balance, Profit & Loss, and Balance Sheet.
 
-## Phase 4: Ethiopian Tax Intelligence & Full Regulatory Pipeline
-- Standalone Telegram public channel & web monitor workers (`mor.gov.et`, `justice.gov.et`).
-- PDF text extraction + Amharic/English OCR + SHA-256 deduplication + private object storage.
-- Version-aware `LegalProvision` & `TaxRule` knowledge base with PostgreSQL FTS + `pgvector`.
-- Tax Period tracking (VAT, WHT, TOT, Income Tax, PAYE) & prioritized Regulatory Alerts.
+## Phase 4: Ethiopian Tax Intelligence & Live Regulatory Pipeline (Core Implemented)
+- Standalone & UI-triggered live ingestion across verified `.gov.et` sources (`justice.gov.et`, `mofed.gov.et`, `aacarb.gov.et`, `orb.gov.et`, `ecc.gov.et`) + public Telegram HTML parser (`t.me/s/<handle>`).
+- PDF download to private storage + Amharic/English text extraction (`unpdf`), `LegalProvision` splitting, SHA-256 deduplication, human verification & approval gates, and effective-dated `TaxRule` evaluation.
+- Future Phase 4 enhancements: scanned-PDF OCR (Tesseract/Vision), `pgvector` semantic indexing, and `NODE_EXTRA_CA_CERTS` bundle for `mor.gov.et`.
 
-## Phase 5: AI Business Copilot
-- Provider-independent LLM integration with typed tool calling.
-- Read-only financial/operational/regulatory retrieval tools by default.
-- Cited tax responses distinguishing enacted law from administrative notices.
-- Human-in-the-loop `ProposedAction` approval workflow for financial postings.
-
-## Phase 6: Intelligence & Automation
-- Cash flow forecasting and hiring affordability simulations.
-- Automated receipt/document extraction, anomaly alerts, and Telegram/email notification delivery.
+## Phase 5 & 6: AI Business Copilot & Financial Intelligence (Core Implemented)
+- Permission-controlled tool registry (`get_executive_summary`, `list_outstanding_receivables`, `list_tutor_payables`, `search_approved_tax_law`, `evaluate_hiring_affordability`, `propose_payment_recording`).
+- Human-in-the-loop `CopilotProposedAction` approval before executing mutations.
+- Future enhancements: external LLM provider streaming keys, automated scheduled cron workers (Redis/BullMQ when scale requires), and Telegram/email alert dispatch.

@@ -91,11 +91,10 @@ src/
 
 ## 5. Implementation Status Matrix
 
-| Component | Phase 1 (Current Milestone) | Planned Future Phases |
+| Component | Current State | Notes & Remaining Enhancements |
 | :--- | :--- | :--- |
-| **Auth, Organizations, RBAC, Tenant Isolation, Audit** | Implemented & tested | SSO / Supabase Auth adapter, email invites |
-| **App Shell & Navigation** | Implemented (all 10+ areas scaffolded with honest empty states) | Full domain CRUD workflows per phase |
-| **Regulatory Source Registry & Review Foundation** | Schema, verified/unverified source registry, initial review workspace | Live scheduled Telegram/web workers, OCR, pgvector |
-| **Education Operations & Finance** | Modeled in architecture; UI empty states | Phase 2 full implementation |
-| **Double-Entry Accounting Engine** | Modeled in architecture; UI empty states | Phase 3 full implementation |
-| **Tax Calculation & AI Copilot** | Modeled in architecture; UI empty states | Phase 4–5 full implementation |
+| **Auth, Organizations, RBAC, Tenant Isolation, Audit** | Implemented & tested (`src/modules/identity/`) | Swap `AuthService` to Supabase Auth in production if desired |
+| **Education Operations & Commercial Finance** -> **Multi-Industry Operations & Commercial Finance** | Implemented & tested (`src/modules/operations/`, `src/modules/finance/`) | Generic Customers (`BUSINESS`/`INDIVIDUAL`), Team/Contractors/Agents (`Payee`), Effective-Dated `PayoutPolicy`, `Contract`, `DeliveryRecord`, Idempotent Payments, Expenses across any industry (`Organization.industry`) |
+| **Double-Entry Accounting Engine & Reports** | Implemented & tested (`src/modules/accounting/`) | COA, Balanced Journals, Immutable Reversals, Trial Balance, P&L, Balance Sheet |
+| **Ethiopian Regulatory Intelligence & Tax KB** | Implemented & live-tested (`src/modules/regulatory/`, `src/modules/tax/`) | Live `.gov.et` web/PDF ingestion (`unpdf`), Amharic/English/Afaan Oromo extraction, SHA-256 provenance, human approval gates, effective-dated TaxRule evaluation. Note: `mor.gov.et` requires `NODE_EXTRA_CA_CERTS` for its intermediate CA, and `t.me` is network-blocked in restricted environments; OCR for scanned image-only PDFs and `pgvector` embeddings remain future enhancements. |
+| **AI Business Copilot & Forecasting** | Implemented & tested (`src/modules/copilot/`) | Read-only tool defaults, cited legal retrieval, hiring affordability simulation, approval-gated `CopilotProposedAction` execution |

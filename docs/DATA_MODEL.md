@@ -15,15 +15,14 @@ All timestamps are stored in canonical UTC (`TIMESTAMPTZ` / `DateTime`). Calenda
 
 ---
 
-## 2. Education Operations (Phase 2 — Planned)
+## 2. Generic Business Operations (Multi-Industry — Implemented)
 
-- **`Guardian`**: `organizationId`, `fullName`, `phone`, `email`, `address`, `preferredLanguage`.
-- **`Student`**: `organizationId`, `fullName`, `gradeLevel`, `schoolName`, `status` (`ACTIVE | PAUSED | COMPLETED | WITHDRAWN`).
-- **`StudentGuardian`**: Join entity (`studentId`, `guardianId`, `relationship`, `isPrimaryBillingContact`).
-- **`Tutor`**: `organizationId`, `fullName`, `phone`, `email`, `employmentType` (`INDEPENDENT_CONTRACTOR | EMPLOYEE`), `tinNumber`, `bankAccountDetails`, `status`.
-- **`TutoringArrangement`**: `organizationId`, `studentId`, `tutorId`, `subject`, `hourlyRateEtb`, `billingModel` (`PREPAID_PACKAGE | PER_LESSON | MONTHLY_RETAINER`), `commissionPolicyId`, `effectiveFrom`, `effectiveTo`, `status`.
-- **`Lesson`**: `organizationId`, `arrangementId`, `scheduledStart`, `scheduledEnd`, `durationMinutes`, `status` (`SCHEDULED | COMPLETED | CANCELLED_BILLABLE | CANCELLED_NON_BILLABLE | NO_SHOW`).
-- **`AttendanceRecord`**: `organizationId`, `lessonId` (unique), `studentPresent`, `tutorPresent`, `verifiedByUserId`, `verifiedAt`, `notes`.
+- **`Customer`**: `organizationId`, `name`, `customerType` (`BUSINESS | INDIVIDUAL`), `contactPerson`, `phone`, `email`, `tinNumber`, `address`, `preferredLanguage`, `status`.
+- **`Payee`**: `organizationId`, `fullName`, `payeeType` (`EMPLOYEE | CONTRACTOR | AGENT`), `roleTitle`, `phone`, `email`, `tinNumber`, `bankName`, `bankAccountNumber`, `status`.
+- **`PayoutPolicy`**: `organizationId`, `name`, `calculationType` (`PERCENTAGE_SPLIT | FIXED_FEE`), `companySharePercent`, `payeeSharePercent`, `fixedPayeeAmountEtb`, `effectiveFrom`, `effectiveTo`, `isActive`.
+- **`Contract`**: `organizationId`, `customerId`, `payeeId` (nullable), `payoutPolicyId` (nullable), `title`, `unitLabel`, `unitPriceEtb`, `billingModel` (`PREPAID_DEFERRED | ON_DELIVERY | MILESTONE_RETAINER`), `effectiveFrom`, `effectiveTo`, `status`.
+- **`DeliveryRecord`**: `organizationId`, `contractId`, `scheduledDate`, `quantity`, `notes`, `status` (`SCHEDULED | COMPLETED | CANCELLED`), `verifiedByUserId`, `completedAt`, `journalEntryId`.
+- **`PayeeAccrual`**: `organizationId`, `payeeId`, `deliveryRecordId` (unique nullable), `payoutPolicyId`, `grossValueEtb`, `companyMarginEtb`, `payableEtb`, `whtWithheldEtb`, `status` (`ACCRUED | APPROVED | PAID | REVERSED`).
 
 ---
 
