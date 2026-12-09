@@ -233,8 +233,15 @@ async function buildEthiopianExpenseTaxGuidance(
       }
     } else {
       lines.push(`  - **Not Applicable / No WHT**: ${whtEval.reason}`);
-      if (whtEval.boundaryWarnings.length > 0) {
-        lines.push(`  - **Boundary / Legal Note**: ${whtEval.boundaryWarnings.join(" ")}`);
+      if (whtEval.requiresProfessionalReview || whtEval.boundaryWarnings.length > 0) {
+        const label = whtEval.requiresProfessionalReview
+          ? "Professional Review Required"
+          : "Boundary / Legal Note";
+        const detail =
+          whtEval.boundaryWarnings.length > 0
+            ? whtEval.boundaryWarnings.join(" ")
+            : "Manual review recommended before filing.";
+        lines.push(`  - **${label}**: ${detail}`);
       }
     }
   } else {
