@@ -38,7 +38,9 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm install --no-save @rollup/rollup-linux-x64-gnu@4.70.1
 
       - name: Generate Prisma Client & deploy test migrations
         run: |
