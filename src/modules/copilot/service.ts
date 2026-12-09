@@ -3,13 +3,15 @@ import {
   CopilotMessageRole,
   ProposedActionStatus,
   ReviewStatus,
+  SupplierWhtStatus,
+  TransactionClassification,
+  WhtSupplyType,
 } from "@prisma/client";
-import Decimal from "decimal.js";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { divMoney, formatEtb, mulMoney, roundEtb, subMoney, toDecimal } from "@/lib/money";
+import { formatEtb, subMoney, toDecimal } from "@/lib/money";
 import { recordExpense, recordPayment } from "@/modules/finance/service";
 import { recordAuditEvent } from "@/modules/identity/audit";
 import {
@@ -17,6 +19,7 @@ import {
   PERMISSIONS,
   type ActorContext,
 } from "@/modules/identity/permissions";
+import { evaluateWhtEligibility } from "@/modules/tax/wht-engine";
 import {
   callConfiguredLlmWithTools,
   hasConfiguredLlmProvider,
@@ -146,89 +149,106 @@ async function buildEthiopianExpenseTaxGuidance(
 }> {
   const org = await prisma.organization.findUnique({
     where: { id: ctx.organizationId },
-    select: { taxpayerCategory: true, name: true },
+    select: {
+      taxpayerCategory: true,
+      name: true,
+      isWithholdingAgent: true,
+      legalEntityType: true,
+    },
   });
 
-  const [approvedRules, pendingRules] = await Promise.all([
-    prisma.taxRule.findMany({
-      where: {
-        approvalStatus: ReviewStatus.APPROVED,
-        document: { reviewStatus: ReviewStatus.APPROVED },
-        taxCategory: { in: ["WITHHOLDING_TAX", "VAT", "TURNOVER_TAX"] },
-      },
-      include: { document: true },
-      orderBy: { effectiveFrom: "desc" },
-    }),
-    prisma.taxRule.findMany({
-      where: {
-        approvalStatus: ReviewStatus.PENDING,
-        taxCategory: { in: ["WITHHOLDING_TAX", "VAT", "TURNOVER_TAX"] },
-      },
-      include: { document: true },
-      orderBy: { effectiveFrom: "desc" },
-    }),
-  ]);
+  const vatRules = await prisma.taxRule.findMany({
+    where: {
+      taxCategory: { in: ["VAT", "TURNOVER_TAX"] },
+      approvalStatus: ReviewStatus.APPROVED,
+      document: { reviewStatus: ReviewStatus.APPROVED },
+    },
+    include: { document: true },
+    orderBy: { effectiveFrom: "desc" },
+  });
 
-  const citations: CopilotCitation[] = [];
-  for (const r of approvedRules) {
-    citations.push({
-      type: "LEGAL_RULE",
-      label: `${r.name} (${r.ruleCode})`,
-      reference: r.document.title,
-      effectiveDate: r.effectiveFrom.toISOString().slice(0, 10),
-    });
-  }
+  const citations: CopilotCitation[] = vatRules.map((r) => ({
+    type: "LEGAL_RULE" as const,
+    label: `${r.name} (${r.ruleCode})`,
+    reference: r.document.title,
+    effectiveDate: r.effectiveFrom.toISOString().slice(0, 10),
+  }));
 
-  const whtApproved = approvedRules.some((r) => r.taxCategory === "WITHHOLDING_TAX");
-  const vatApproved = approvedRules.some((r) => r.taxCategory === "VAT");
-  const whtStatusTag = whtApproved
-    ? "Approved in Tax KB"
-    : pendingRules.some((r) => r.taxCategory === "WITHHOLDING_TAX")
-      ? "Pending Human Approval in /tax (Ref: Proc. 979/2016 & Amendment 1395/2025)"
-      : "Statutory Reference (Confirm & Approve in /tax)";
+  const vatApproved = vatRules.some((r) => r.taxCategory === "VAT");
   const vatStatusTag = vatApproved
     ? "Approved in Tax KB"
-    : "Statutory Reference (Ref: VAT Proc. 1341/2024 — Confirm in /tax)";
+    : "Statutory Reference (Confirm & Approve in /tax)";
 
   const lines: string[] = [];
   lines.push(`### Ethiopian Tax & Government Obligations for This Expense`);
 
   if (amountStr) {
-    const amt = toDecimal(amountStr);
-    const threshold = new Decimal(isService ? "10000" : "20000");
-    const meetsThreshold = amt.gte(threshold);
-    const wht3 = roundEtb(divMoney(mulMoney(amt, 3), 100));
-    const netAfter3 = subMoney(amt, wht3);
-    const wht30 = roundEtb(divMoney(mulMoney(amt, 30), 100));
-    const netAfter30 = subMoney(amt, wht30);
+    const supplyType = isService ? WhtSupplyType.SERVICES : WhtSupplyType.GOODS;
+    const whtEval = await evaluateWhtEligibility({
+      organizationId: ctx.organizationId,
+      classification: TransactionClassification.SUPPLIER_PAYMENT,
+      supplyType,
+      supplierStatus: SupplierWhtStatus.UNKNOWN,
+      grossAmountEtb: amountStr,
+      transactionDate: new Date(),
+      requireApprovedRules: false,
+    });
 
-    lines.push(
-      `- **1. Withholding Tax (WHT)** *(${whtStatusTag})*:`,
-    );
-    if (meetsThreshold) {
+    if (whtEval.ruleCode && whtEval.documentTitle) {
+      citations.push({
+        type: "LEGAL_RULE",
+        label: `${whtEval.ruleName} (${whtEval.ruleCode})`,
+        reference: `${whtEval.documentIdentifier ?? ""} ${whtEval.documentTitle}`.trim(),
+        effectiveDate: whtEval.effectiveFrom ?? undefined,
+      });
+    }
+
+    const whtStatusTag =
+      whtEval.ruleApprovalStatus === ReviewStatus.APPROVED
+        ? "Approved in Tax KB"
+        : whtEval.ruleApprovalStatus === ReviewStatus.PENDING
+          ? `Pending Human Approval in /tax (${whtEval.documentIdentifier ?? "Ethiopian Tax Proclamation"})`
+          : "No Matching TaxRule Found in KB";
+
+    lines.push(`- **1. Withholding Tax (WHT)** *(${whtStatusTag})*:`);
+    if (whtEval.eligible) {
+      const amt = toDecimal(amountStr);
+      const whtAmt = toDecimal(whtEval.whtAmountEtb);
+      const netStandard = subMoney(amt, whtAmt);
       lines.push(
-        `  - **Yes — WHT is triggered** because ${formatEtb(amt)} meets the **${formatEtb(threshold)}** ${isService ? "domestic service" : "domestic goods"} threshold and **${org?.name ?? ctx.organizationName}** (as a PLC/legal body) acts as a withholding agent.`,
-        `  - **Case A — If the provider gave a valid TIN & renewed business license**: Withhold **3% = ${formatEtb(wht3)}** (pay **${formatEtb(netAfter3)}** net to her, issue a WHT receipt, and remit **${formatEtb(wht3)}** to the tax authority).`,
-        `  - **Case B — If she has NO TIN / NO business license (e.g., informal individual artist)**: Ethiopian law requires **30% penal WHT = ${formatEtb(wht30)}** (net to her **${formatEtb(netAfter30)}**, remit **${formatEtb(wht30)}** to government).`,
-        `  - **Important**: If you already transferred the full **${formatEtb(amt)}** from CBE without withholding, you have a WHT compliance gap—confirm her TIN/license immediately and consult your accountant on settling/grossing up the WHT.`,
+        `  - **Yes — WHT Triggered**: ${whtEval.reason} (Source: \`${whtEval.documentIdentifier ?? whtEval.ruleCode}\` ${whtEval.articleNumber ?? ""}).`,
+        `  - **With Valid TIN & Business License**: Withhold **${whtEval.ratePercent}% = ${formatEtb(whtAmt)}** (pay **${formatEtb(netStandard)}** net to vendor, issue WHT receipt, remit **${formatEtb(whtAmt)}** to tax authority).`,
       );
+      if (whtEval.alternativeNoTinRatePercent && whtEval.alternativeNoTinWhtEtb) {
+        const altWht = toDecimal(whtEval.alternativeNoTinWhtEtb);
+        const netAlt = subMoney(amt, altWht);
+        lines.push(
+          `  - **Without Valid TIN / Business License**: ${whtEval.alternativeNoTinRatePercent}% non-TIN withholding applies = **${formatEtb(altWht)}** (net **${formatEtb(netAlt)}**).`,
+        );
+      }
+      if (whtEval.requiresProfessionalReview && whtEval.boundaryWarnings.length > 0) {
+        lines.push(
+          `  - **Professional Review Flag**: ${whtEval.boundaryWarnings.join(" ")}`,
+        );
+      }
     } else {
-      lines.push(
-        `  - **Below Standard Threshold**: ${formatEtb(amt)} is below the ${formatEtb(threshold)} ${isService ? "service" : "goods"} threshold for 3% WHT (verify whether she has a TIN/license, as non-TIN payments carry compliance risk).`,
-      );
+      lines.push(`  - **Not Applicable / No WHT**: ${whtEval.reason}`);
+      if (whtEval.boundaryWarnings.length > 0) {
+        lines.push(`  - **Boundary / Legal Note**: ${whtEval.boundaryWarnings.join(" ")}`);
+      }
     }
   } else {
     lines.push(
-      `- **1. Withholding Tax (WHT)** *(${whtStatusTag})*: Applies at **3%** on domestic services **≥ ETB 10,000** (or goods **≥ ETB 20,000**) with TIN & license, or **30%** if the provider lacks a TIN and business license.`,
+      `- **1. Withholding Tax (WHT)**: Eligibility depends on whether **${org?.name ?? ctx.organizationName}** (${org?.legalEntityType ?? "PLC"}, withholding agent: **${org?.isWithholdingAgent !== false ? "Yes" : "No"}**) exceeds versioned statutory thresholds in \`/tax\` (\`> ETB 20,000\` goods, \`> ETB 10,000\` services under Amendment Proc. 1395/2025) and supplier TIN/license status.`,
     );
   }
 
   lines.push(
     `- **2. Value Added Tax (VAT — 15%)** *(${vatStatusTag})*:`,
     `  - Because you are the **buyer** paying an expense, you do **not** owe output VAT to the government on this payment.`,
-    `  - You only pay **15% VAT** *to the supplier* if **she** is VAT-registered and issues a valid fiscal/VAT invoice. Because **${org?.name ?? ctx.organizationName}** is \`${org?.taxpayerCategory ?? "UNSPECIFIED"}\`, eligible input VAT on a valid VAT invoice can reduce your VAT payable; if she is an unregistered individual artist, **0% VAT** applies.`,
+    `  - You only pay **15% VAT** *to the supplier* if the supplier is VAT-registered and issues a valid fiscal/VAT invoice. Because **${org?.name ?? ctx.organizationName}** is \`${org?.taxpayerCategory ?? "UNSPECIFIED"}\`, eligible input VAT on a valid VAT invoice can reduce your VAT payable; otherwise **0% VAT** applies.`,
     `- **3. Business Income Tax Deductibility**:`,
-    `  - To deduct this expense from taxable business profit, retain the **CBE transfer receipt**, a **signed agreement/invoice**, and her **TIN/WHT receipt** (without valid documentation, the revenue authority can disallow the deduction).`,
+    `  - To deduct this expense from taxable business profit, retain the **bank transfer / payment receipt**, a **signed agreement/invoice**, and valid supplier **TIN / WHT receipt** where required.`,
   );
 
   return { markdown: lines.join("\n"), citations };
@@ -917,7 +937,7 @@ export async function decideProposedAction(
     });
     resultMeta = {
       expenseId: res.expense.id,
-      journalEntryNumber: res.journalEntry.entryNumber,
+      journalEntryNumber: res.journalEntry?.entryNumber ?? "COMMITTED",
     };
   } else {
     const payload = action.payload as {

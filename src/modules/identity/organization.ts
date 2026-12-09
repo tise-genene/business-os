@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { CalendarPreference, IndustryType, TaxpayerCategory } from "@prisma/client";
+import {
+  CalendarPreference,
+  IndustryType,
+  LegalEntityType,
+  TaxpayerCategory,
+} from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   ConflictError,
@@ -25,6 +30,8 @@ export const createOrganizationSchema = z.object({
     .max(60)
     .regex(/^[a-z0-9-]+$/, "Slug must contain lowercase letters, numbers, and hyphens only"),
   industry: z.nativeEnum(IndustryType).default(IndustryType.GENERAL_SERVICES),
+  legalEntityType: z.nativeEnum(LegalEntityType).default(LegalEntityType.PLC),
+  isWithholdingAgent: z.boolean().default(true),
   legalName: z.string().trim().max(160).optional(),
   tinNumber: z.string().trim().max(40).optional(),
   taxpayerCategory: z.nativeEnum(TaxpayerCategory).default(TaxpayerCategory.UNSPECIFIED),
@@ -33,6 +40,8 @@ export const createOrganizationSchema = z.object({
 export const updateOrganizationSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   industry: z.nativeEnum(IndustryType).optional(),
+  legalEntityType: z.nativeEnum(LegalEntityType).optional(),
+  isWithholdingAgent: z.boolean().optional(),
   legalName: z.string().trim().max(160).nullable().optional(),
   tinNumber: z.string().trim().max(40).nullable().optional(),
   taxpayerCategory: z.nativeEnum(TaxpayerCategory).optional(),
@@ -73,6 +82,8 @@ export async function createOrganization(
         name: parsed.data.name,
         slug: parsed.data.slug,
         industry: parsed.data.industry,
+        legalEntityType: parsed.data.legalEntityType,
+        isWithholdingAgent: parsed.data.isWithholdingAgent,
         legalName: parsed.data.legalName ?? null,
         tinNumber: parsed.data.tinNumber ?? null,
         taxpayerCategory: parsed.data.taxpayerCategory,
@@ -178,6 +189,12 @@ export async function updateOrganizationProfile(
       data: {
         ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
         ...(parsed.data.industry !== undefined ? { industry: parsed.data.industry } : {}),
+        ...(parsed.data.legalEntityType !== undefined
+          ? { legalEntityType: parsed.data.legalEntityType }
+          : {}),
+        ...(parsed.data.isWithholdingAgent !== undefined
+          ? { isWithholdingAgent: parsed.data.isWithholdingAgent }
+          : {}),
         ...(parsed.data.legalName !== undefined ? { legalName: parsed.data.legalName } : {}),
         ...(parsed.data.tinNumber !== undefined ? { tinNumber: parsed.data.tinNumber } : {}),
         ...(parsed.data.taxpayerCategory !== undefined

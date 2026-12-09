@@ -6,6 +6,9 @@ import {
   JournalStatus,
   PaymentMethod,
   PaymentStatus,
+  SupplierWhtStatus,
+  WhtComplianceStatus,
+  WhtSupplyType,
 } from "@prisma/client";
 import Decimal from "decimal.js";
 import { z } from "zod";
@@ -51,12 +54,24 @@ export const payPayeeAccrualSchema = z.object({
 });
 
 export const recordExpenseSchema = z.object({
+  idempotencyKey: z.string().trim().min(3).max(120).optional().nullable(),
   vendorName: z.string().trim().min(2).max(160),
+  supplierTin: z.string().trim().max(40).optional().nullable(),
+  supplierStatus: z.nativeEnum(SupplierWhtStatus).default(SupplierWhtStatus.UNKNOWN),
+  supplyType: z.nativeEnum(WhtSupplyType).default(WhtSupplyType.SERVICES),
+  receiptReference: z.string().trim().max(120).optional().nullable(),
   categoryAccountId: z.string().min(1),
-  cashAccountId: z.string().min(1),
+  cashAccountId: z.string().optional().nullable(),
   expenseDate: z.coerce.date(),
   description: z.string().trim().min(3).max(400),
   amountEtb: z.union([z.string(), z.number()]),
+  whtRuleId: z.string().optional().nullable(),
+  whtRatePercent: z.union([z.string(), z.number()]).default("0"),
+  whtWithheldEtb: z.union([z.string(), z.number()]).default("0"),
+  whtComplianceStatus: z
+    .nativeEnum(WhtComplianceStatus)
+    .default(WhtComplianceStatus.NOT_APPLICABLE),
+  status: z.enum(["PAID", "COMMITTED"]).default("PAID"),
 });
 
 export async function listCashAccounts(ctx: ActorContext) {
@@ -526,60 +541,149 @@ export async function recordExpense(
   }
 
   const amount = toDecimal(parsed.data.amountEtb);
+  const whtAmount = toDecimal(parsed.data.whtWithheldEtb);
+  const whtRate = toDecimal(parsed.data.whtRatePercent);
   if (amount.lte(0)) {
     throw new ValidationError("Expense amount must be greater than zero");
   }
+  if (whtAmount.isNegative() || whtAmount.gte(amount)) {
+    throw new ValidationError("WHT withheld must be non-negative and less than gross expense");
+  }
+  const netCashPaid = subMoney(amount, whtAmount);
 
   return prisma.$transaction(async (tx) => {
-    const [categoryAcc, cashAccount] = await Promise.all([
-      tx.account.findFirst({
+    if (parsed.data.idempotencyKey) {
+      const dup = await tx.expense.findUnique({
         where: {
-          id: parsed.data.categoryAccountId,
-          organizationId: ctx.organizationId,
-          type: AccountType.EXPENSE,
+          organizationId_idempotencyKey: {
+            organizationId: ctx.organizationId,
+            idempotencyKey: parsed.data.idempotencyKey,
+          },
         },
-      }),
-      tx.cashAccount.findFirst({
-        where: { id: parsed.data.cashAccountId, organizationId: ctx.organizationId },
-      }),
-    ]);
+      });
+      if (dup) {
+        throw new ConflictError(
+          `Duplicate expense blocked for idempotencyKey '${parsed.data.idempotencyKey}'`,
+        );
+      }
+    }
 
+    const categoryAcc = await tx.account.findFirst({
+      where: {
+        id: parsed.data.categoryAccountId,
+        organizationId: ctx.organizationId,
+        type: AccountType.EXPENSE,
+      },
+    });
     if (!categoryAcc) throw new NotFoundError("Expense GL account not found");
+
+    if (parsed.data.status === "COMMITTED") {
+      const expense = await tx.expense.create({
+        data: {
+          organizationId: ctx.organizationId,
+          idempotencyKey: parsed.data.idempotencyKey ?? null,
+          vendorName: parsed.data.vendorName,
+          supplierTin: parsed.data.supplierTin ?? null,
+          supplierStatus: parsed.data.supplierStatus,
+          supplyType: parsed.data.supplyType,
+          receiptReference: parsed.data.receiptReference ?? null,
+          categoryAccountId: categoryAcc.id,
+          cashAccountId: null,
+          expenseDate: parsed.data.expenseDate,
+          description: parsed.data.description,
+          amountEtb: toPrismaDecimal(amount),
+          whtRuleId: parsed.data.whtRuleId ?? null,
+          whtRatePercent: toPrismaDecimal(whtRate),
+          whtWithheldEtb: toPrismaDecimal(whtAmount),
+          netPaidEtb: toPrismaDecimal(netCashPaid),
+          whtComplianceStatus: parsed.data.whtComplianceStatus,
+          status: ExpenseStatus.COMMITTED,
+          journalEntryId: null,
+        },
+      });
+
+      await recordAuditEvent(tx, {
+        organizationId: ctx.organizationId,
+        actorUserId: ctx.userId,
+        action: "finance.expense_committed",
+        entityType: "Expense",
+        entityId: expense.id,
+        metadata: {
+          vendorName: expense.vendorName,
+          amountEtb: amount.toFixed(2),
+          whtWithheldEtb: whtAmount.toFixed(2),
+          whtComplianceStatus: expense.whtComplianceStatus,
+          category: categoryAcc.name,
+        },
+      });
+
+      return { expense, journalEntry: null };
+    }
+
+    if (!parsed.data.cashAccountId) {
+      throw new ValidationError("Cash account is required for paid expenses");
+    }
+
+    const cashAccount = await tx.cashAccount.findFirst({
+      where: { id: parsed.data.cashAccountId, organizationId: ctx.organizationId },
+    });
     if (!cashAccount) throw new NotFoundError("Cash account not found");
 
     const cashGlId =
       cashAccount.glAccountId ??
       (await getSystemAccount(tx, ctx.organizationId, "BANK_DEFAULT")).id;
 
+    const lines = [
+      {
+        accountId: categoryAcc.id,
+        debitEtb: amount.toFixed(4),
+        creditEtb: "0",
+        description: parsed.data.description,
+      },
+      {
+        accountId: cashGlId,
+        debitEtb: "0",
+        creditEtb: netCashPaid.toFixed(4),
+        description: `Paid via ${cashAccount.name}`,
+      },
+    ];
+
+    if (whtAmount.gt(0)) {
+      const taxAcc = await getSystemAccount(tx, ctx.organizationId, "TAX_PAYABLE");
+      lines.push({
+        accountId: taxAcc.id,
+        debitEtb: "0",
+        creditEtb: whtAmount.toFixed(4),
+        description: `WHT withheld (${whtRate.toFixed(2)}%) — ${parsed.data.vendorName}`,
+      });
+    }
+
     const journalEntry = await postJournalEntryInTx(tx, ctx, {
       entryDate: parsed.data.expenseDate,
       description: `Expense: ${parsed.data.vendorName} — ${parsed.data.description}`,
       sourceType: "EXPENSE",
-      lines: [
-        {
-          accountId: categoryAcc.id,
-          debitEtb: amount.toFixed(4),
-          creditEtb: "0",
-          description: parsed.data.description,
-        },
-        {
-          accountId: cashGlId,
-          debitEtb: "0",
-          creditEtb: amount.toFixed(4),
-          description: `Paid via ${cashAccount.name}`,
-        },
-      ],
+      lines,
     });
 
     const expense = await tx.expense.create({
       data: {
         organizationId: ctx.organizationId,
+        idempotencyKey: parsed.data.idempotencyKey ?? null,
         vendorName: parsed.data.vendorName,
+        supplierTin: parsed.data.supplierTin ?? null,
+        supplierStatus: parsed.data.supplierStatus,
+        supplyType: parsed.data.supplyType,
+        receiptReference: parsed.data.receiptReference ?? null,
         categoryAccountId: categoryAcc.id,
         cashAccountId: cashAccount.id,
         expenseDate: parsed.data.expenseDate,
         description: parsed.data.description,
         amountEtb: toPrismaDecimal(amount),
+        whtRuleId: parsed.data.whtRuleId ?? null,
+        whtRatePercent: toPrismaDecimal(whtRate),
+        whtWithheldEtb: toPrismaDecimal(whtAmount),
+        netPaidEtb: toPrismaDecimal(netCashPaid),
+        whtComplianceStatus: parsed.data.whtComplianceStatus,
         status: ExpenseStatus.PAID,
         journalEntryId: journalEntry.id,
       },
@@ -594,6 +698,8 @@ export async function recordExpense(
       metadata: {
         vendorName: expense.vendorName,
         amountEtb: amount.toFixed(2),
+        whtWithheldEtb: whtAmount.toFixed(2),
+        whtComplianceStatus: expense.whtComplianceStatus,
         category: categoryAcc.name,
       },
     });
@@ -602,10 +708,365 @@ export async function recordExpense(
   });
 }
 
+export interface WaterfallSupportingRecord {
+  id: string;
+  entityType: string;
+  label: string;
+  amountEtb: string;
+  detail: string;
+}
+
+export interface SpendableCashWaterfallBucket {
+  key:
+    | "actualUnrestrictedCash"
+    | "restrictedFunds"
+    | "unearnedCustomerAdvances"
+    | "taxLiabilities"
+    | "tutorAndEmployeePayables"
+    | "otherCommittedPayments";
+  label: string;
+  amountEtb: string;
+  effect: "POSITIVE" | "SEPARATED" | "DEDUCT";
+  formula: string;
+  supportingRecords: WaterfallSupportingRecord[];
+}
+
+export interface SpendableCashWaterfall {
+  totalCashOnBalanceSheetEtb: string;
+  actualUnrestrictedCashEtb: string;
+  restrictedFundsEtb: string;
+  unearnedCustomerAdvancesEtb: string;
+  uncollectedAdvanceArExcludedEtb: string;
+  taxLiabilitiesEtb: string;
+  tutorAndEmployeePayablesEtb: string;
+  otherCommittedPaymentsEtb: string;
+  trueSpendableCashEtb: string;
+  buckets: SpendableCashWaterfallBucket[];
+}
+
+/**
+ * Computes explainable Spendable Cash waterfall without double-counting:
+ * - Separates Restricted Funds (1030 CASH_RESTRICTED or restricted CashAccounts) from Unrestricted Cash (1000, 1010)
+ * - Deducts ONLY cash-backed Unearned Customer Advances (GL 2010 minus unpaid advance-billed AR)
+ * - Deducts GL Tax Liabilities (2030 TAX_PAYABLE)
+ * - Deducts GL Accrued Tutor/Employee Payables (2020 ACCRUED_PAYABLE)
+ * - Deducts approved unpaid committed payments (Expense.status = COMMITTED, not yet in GL)
+ */
+export async function getSpendableCashWaterfall(
+  ctx: ActorContext,
+): Promise<SpendableCashWaterfall> {
+  assertPermission(ctx, PERMISSIONS.FINANCE_READ);
+
+  const [
+    accounts,
+    lines,
+    cashAccounts,
+    advanceInvoices,
+    advanceAllocations,
+    openPayeeAccruals,
+    committedExpenses,
+  ] = await Promise.all([
+    prisma.account.findMany({
+      where: { organizationId: ctx.organizationId, isActive: true },
+    }),
+    prisma.journalEntryLine.findMany({
+      where: {
+        organizationId: ctx.organizationId,
+        journalEntry: { status: { in: [JournalStatus.POSTED, JournalStatus.REVERSED] } },
+      },
+      select: {
+        id: true,
+        accountId: true,
+        debitEtb: true,
+        creditEtb: true,
+        description: true,
+        journalEntry: { select: { entryDate: true, description: true } },
+      },
+    }),
+    prisma.cashAccount.findMany({
+      where: { organizationId: ctx.organizationId, isActive: true },
+      include: { glAccount: { select: { id: true, code: true, name: true, systemRole: true } } },
+    }),
+    prisma.customerInvoice.findMany({
+      where: {
+        organizationId: ctx.organizationId,
+        journalEntryId: { not: null },
+        status: { not: InvoiceStatus.VOID },
+      },
+      include: {
+        customer: { select: { name: true } },
+        allocations: { select: { amountEtb: true } },
+      },
+    }),
+    prisma.paymentAllocation.findMany({
+      where: {
+        organizationId: ctx.organizationId,
+        isAdvance: true,
+        payment: { status: { not: PaymentStatus.REVERSED } },
+      },
+      include: {
+        payment: {
+          select: {
+            id: true,
+            receivedAt: true,
+            referenceNumber: true,
+            customer: { select: { name: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    }),
+    prisma.payeeAccrual.findMany({
+      where: { organizationId: ctx.organizationId, status: AccrualStatus.ACCRUED },
+      include: { payee: { select: { fullName: true, payeeType: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    }),
+    prisma.expense.findMany({
+      where: { organizationId: ctx.organizationId, status: ExpenseStatus.COMMITTED },
+      include: { categoryAccount: { select: { code: true, name: true } } },
+      orderBy: { expenseDate: "desc" },
+      take: 25,
+    }),
+  ]);
+
+  const accountMap = new Map(accounts.map((a) => [a.id, a]));
+  const glBalanceById = new Map<string, Decimal>();
+  const glBalanceByRole = new Map<string, Decimal>();
+  const taxSupportingLines: WaterfallSupportingRecord[] = [];
+
+  for (const l of lines) {
+    const acc = accountMap.get(l.accountId);
+    if (!acc) continue;
+    const net =
+      acc.normalBalance === "DEBIT"
+        ? toDecimal(l.debitEtb).minus(toDecimal(l.creditEtb))
+        : toDecimal(l.creditEtb).minus(toDecimal(l.debitEtb));
+
+    glBalanceById.set(acc.id, (glBalanceById.get(acc.id) ?? new Decimal(0)).plus(net));
+    if (acc.systemRole) {
+      glBalanceByRole.set(
+        acc.systemRole,
+        (glBalanceByRole.get(acc.systemRole) ?? new Decimal(0)).plus(net),
+      );
+    }
+
+    if (acc.systemRole === "TAX_PAYABLE" && !net.isZero()) {
+      taxSupportingLines.push({
+        id: l.id,
+        entityType: "JournalEntryLine",
+        label: l.journalEntry.description,
+        amountEtb: net.toFixed(2),
+        detail: `${l.journalEntry.entryDate.toISOString().slice(0, 10)} · ${l.description ?? acc.name}`,
+      });
+    }
+  }
+
+  // Separate Restricted Funds from Unrestricted Cash without double-counting shared GL accounts
+  const unrestrictedCashGlIds = new Set<string>();
+  const restrictedCashGlIds = new Set<string>();
+
+  for (const acc of accounts) {
+    if (acc.systemRole === "CASH_ON_HAND" || acc.systemRole === "BANK_DEFAULT") {
+      unrestrictedCashGlIds.add(acc.id);
+    } else if (acc.systemRole === "CASH_RESTRICTED") {
+      restrictedCashGlIds.add(acc.id);
+    }
+  }
+  for (const ca of cashAccounts) {
+    if (
+      ca.isRestricted &&
+      ca.glAccountId &&
+      !unrestrictedCashGlIds.has(ca.glAccountId)
+    ) {
+      restrictedCashGlIds.add(ca.glAccountId);
+    }
+  }
+
+  let actualUnrestrictedCash = new Decimal(0);
+  for (const id of unrestrictedCashGlIds) {
+    actualUnrestrictedCash = actualUnrestrictedCash.plus(
+      glBalanceById.get(id) ?? new Decimal(0),
+    );
+  }
+
+  let restrictedFunds = new Decimal(0);
+  for (const id of restrictedCashGlIds) {
+    restrictedFunds = restrictedFunds.plus(glBalanceById.get(id) ?? new Decimal(0));
+  }
+
+  const totalCashOnBalanceSheet = actualUnrestrictedCash.plus(restrictedFunds);
+
+  // Unearned Customer Advances: GL 2010 minus uncollected advance-billed AR so unpaid advance invoices
+  // do NOT falsely reduce cash position.
+  const unearnedGlBalance = Decimal.max(
+    0,
+    glBalanceByRole.get("UNEARNED_REVENUE") ?? new Decimal(0),
+  );
+  let uncollectedAdvanceAr = new Decimal(0);
+  const advanceSupporting: WaterfallSupportingRecord[] = [];
+
+  for (const inv of advanceInvoices) {
+    const paid = inv.allocations.reduce(
+      (sum, al) => sum.plus(toDecimal(al.amountEtb)),
+      new Decimal(0),
+    );
+    const unpaid = Decimal.max(0, subMoney(inv.totalEtb, paid));
+    if (unpaid.gt(0)) {
+      uncollectedAdvanceAr = uncollectedAdvanceAr.plus(unpaid);
+      advanceSupporting.push({
+        id: inv.id,
+        entityType: "CustomerInvoice",
+        label: `${inv.invoiceNumber} (${inv.customer.name}) — Unpaid Advance AR Excluded`,
+        amountEtb: unpaid.neg().toFixed(2),
+        detail: "Excluded from cash deduction because cash has not yet been collected",
+      });
+    }
+  }
+
+  for (const al of advanceAllocations) {
+    advanceSupporting.push({
+      id: al.id,
+      entityType: "PaymentAllocation",
+      label: `Advance receipt — ${al.payment.customer.name}`,
+      amountEtb: toDecimal(al.amountEtb).toFixed(2),
+      detail: `${al.payment.receivedAt.toISOString().slice(0, 10)}${al.payment.referenceNumber ? ` · Ref ${al.payment.referenceNumber}` : ""}`,
+    });
+  }
+
+  const unearnedCustomerAdvances = Decimal.max(
+    0,
+    unearnedGlBalance.minus(uncollectedAdvanceAr),
+  );
+
+  const taxLiabilities = Decimal.max(
+    0,
+    glBalanceByRole.get("TAX_PAYABLE") ?? new Decimal(0),
+  );
+
+  const tutorAndEmployeePayables = Decimal.max(
+    0,
+    glBalanceByRole.get("ACCRUED_PAYABLE") ?? new Decimal(0),
+  );
+
+  const otherCommittedPayments = committedExpenses.reduce(
+    (sum, exp) => sum.plus(toDecimal(exp.netPaidEtb.gt(0) ? exp.netPaidEtb : exp.amountEtb)),
+    new Decimal(0),
+  );
+
+  const trueSpendableCash = actualUnrestrictedCash
+    .minus(unearnedCustomerAdvances)
+    .minus(taxLiabilities)
+    .minus(tutorAndEmployeePayables)
+    .minus(otherCommittedPayments);
+
+  const unrestrictedSupporting: WaterfallSupportingRecord[] = cashAccounts
+    .filter((ca) => !ca.isRestricted)
+    .map((ca) => ({
+      id: ca.id,
+      entityType: "CashAccount",
+      label: ca.name,
+      amountEtb: (ca.glAccountId ? glBalanceById.get(ca.glAccountId) ?? new Decimal(0) : new Decimal(0)).toFixed(2),
+      detail: `${ca.accountType}${ca.glAccount ? ` · GL ${ca.glAccount.code} ${ca.glAccount.name}` : ""}`,
+    }));
+
+  const restrictedSupporting: WaterfallSupportingRecord[] = cashAccounts
+    .filter((ca) => ca.isRestricted)
+    .map((ca) => ({
+      id: ca.id,
+      entityType: "CashAccount",
+      label: ca.name,
+      amountEtb: (ca.glAccountId ? glBalanceById.get(ca.glAccountId) ?? new Decimal(0) : new Decimal(0)).toFixed(2),
+      detail: ca.restrictionReason ?? "Marked restricted / reserved",
+    }));
+
+  const accrualSupporting: WaterfallSupportingRecord[] = openPayeeAccruals.map((a) => ({
+    id: a.id,
+    entityType: "PayeeAccrual",
+    label: `${a.payee.fullName} (${a.payee.payeeType})`,
+    amountEtb: toDecimal(a.payableEtb).toFixed(2),
+    detail: a.description,
+  }));
+
+  const committedSupporting: WaterfallSupportingRecord[] = committedExpenses.map((e) => ({
+    id: e.id,
+    entityType: "Expense",
+    label: `${e.vendorName} — ${e.categoryAccount.code} ${e.categoryAccount.name}`,
+    amountEtb: toDecimal(e.netPaidEtb.gt(0) ? e.netPaidEtb : e.amountEtb).toFixed(2),
+    detail: `${e.expenseDate.toISOString().slice(0, 10)} · ${e.description}`,
+  }));
+
+  const buckets: SpendableCashWaterfallBucket[] = [
+    {
+      key: "actualUnrestrictedCash",
+      label: "Actual Unrestricted Cash & Bank Balances",
+      amountEtb: actualUnrestrictedCash.toFixed(2),
+      effect: "POSITIVE",
+      formula: "Sum of posted GL net balances on CASH_ON_HAND (1010) & BANK_DEFAULT (1020)",
+      supportingRecords: unrestrictedSupporting,
+    },
+    {
+      key: "restrictedFunds",
+      label: "Restricted / Reserved Funds (Excluded from Spendable Pool)",
+      amountEtb: restrictedFunds.toFixed(2),
+      effect: "SEPARATED",
+      formula: "Sum of posted GL balances on CASH_RESTRICTED (1030) and custom restricted CashAccounts",
+      supportingRecords: restrictedSupporting,
+    },
+    {
+      key: "unearnedCustomerAdvances",
+      label: "Cash-Backed Unearned Customer Advances",
+      amountEtb: unearnedCustomerAdvances.toFixed(2),
+      effect: "DEDUCT",
+      formula: `max(0, GL Unearned Revenue [${unearnedGlBalance.toFixed(2)}] - Unpaid Advance Invoice AR [${uncollectedAdvanceAr.toFixed(2)}])`,
+      supportingRecords: advanceSupporting,
+    },
+    {
+      key: "taxLiabilities",
+      label: "Tax & WHT Liabilities Payable",
+      amountEtb: taxLiabilities.toFixed(2),
+      effect: "DEDUCT",
+      formula: "Posted GL balance on TAX_PAYABLE (2030)",
+      supportingRecords: taxSupportingLines.slice(0, 20),
+    },
+    {
+      key: "tutorAndEmployeePayables",
+      label: "Tutor, Contractor & Employee Payables",
+      amountEtb: tutorAndEmployeePayables.toFixed(2),
+      effect: "DEDUCT",
+      formula: "Posted GL balance on ACCRUED_PAYABLE (2020) backed by unpaid PayeeAccrual records",
+      supportingRecords: accrualSupporting,
+    },
+    {
+      key: "otherCommittedPayments",
+      label: "Other Approved Unpaid Committed Payments",
+      amountEtb: otherCommittedPayments.toFixed(2),
+      effect: "DEDUCT",
+      formula: "Sum of approved Expense records with status COMMITTED (not yet paid from cash or in ACCRUED_PAYABLE)",
+      supportingRecords: committedSupporting,
+    },
+  ];
+
+  return {
+    totalCashOnBalanceSheetEtb: totalCashOnBalanceSheet.toFixed(2),
+    actualUnrestrictedCashEtb: actualUnrestrictedCash.toFixed(2),
+    restrictedFundsEtb: restrictedFunds.toFixed(2),
+    unearnedCustomerAdvancesEtb: unearnedCustomerAdvances.toFixed(2),
+    uncollectedAdvanceArExcludedEtb: uncollectedAdvanceAr.toFixed(2),
+    taxLiabilitiesEtb: taxLiabilities.toFixed(2),
+    tutorAndEmployeePayablesEtb: tutorAndEmployeePayables.toFixed(2),
+    otherCommittedPaymentsEtb: otherCommittedPayments.toFixed(2),
+    trueSpendableCashEtb: trueSpendableCash.toFixed(2),
+    buckets,
+  };
+}
+
 export async function getExecutiveMetrics(ctx: ActorContext) {
   assertPermission(ctx, PERMISSIONS.ORG_READ);
 
   const [
+    waterfall,
     accounts,
     lines,
     paymentsAgg,
@@ -613,7 +1074,9 @@ export async function getExecutiveMetrics(ctx: ActorContext) {
     customersCount,
     payeesCount,
     completedDeliveriesCount,
+    whtComplianceGapsCount,
   ] = await Promise.all([
+    getSpendableCashWaterfall(ctx),
     prisma.account.findMany({
       where: { organizationId: ctx.organizationId, isActive: true },
     }),
@@ -647,6 +1110,17 @@ export async function getExecutiveMetrics(ctx: ActorContext) {
     prisma.deliveryRecord.count({
       where: { organizationId: ctx.organizationId, status: "COMPLETED" },
     }),
+    prisma.expense.count({
+      where: {
+        organizationId: ctx.organizationId,
+        whtComplianceStatus: {
+          in: [
+            WhtComplianceStatus.PAID_GROSS_WHT_GAP,
+            WhtComplianceStatus.MISSING_TIN_30_RISK,
+          ],
+        },
+      },
+    }),
   ]);
 
   const byRole = new Map<string, Decimal>();
@@ -670,28 +1144,32 @@ export async function getExecutiveMetrics(ctx: ActorContext) {
     if (acc.type === "EXPENSE") expenseTotal = expenseTotal.plus(net);
   }
 
-  const cashPosition = (byRole.get("CASH_ON_HAND") ?? new Decimal(0)).plus(
-    byRole.get("BANK_DEFAULT") ?? new Decimal(0),
-  );
   const outstandingReceivables = byRole.get("AR_DEFAULT") ?? new Decimal(0);
   const unearnedRevenue = byRole.get("UNEARNED_REVENUE") ?? new Decimal(0);
-  const accruedPayables = byRole.get("ACCRUED_PAYABLE") ?? new Decimal(0);
   const directDeliveryCost = byRole.get("DIRECT_DELIVERY_COST") ?? new Decimal(0);
   const operatingExpenses = expenseTotal.minus(directDeliveryCost);
   const netProfit = revenueTotal.minus(expenseTotal);
 
   return {
-    cashPositionEtb: cashPosition.toFixed(2),
+    cashPositionEtb: waterfall.actualUnrestrictedCashEtb,
+    totalCashOnBalanceSheetEtb: waterfall.totalCashOnBalanceSheetEtb,
+    restrictedFundsEtb: waterfall.restrictedFundsEtb,
     cashCollectedEtb: toDecimal(paymentsAgg._sum.amountEtb ?? 0).toFixed(2),
     revenueEarnedEtb: revenueTotal.toFixed(2),
     outstandingReceivablesEtb: outstandingReceivables.toFixed(2),
     unearnedRevenueEtb: unearnedRevenue.toFixed(2),
-    accruedPayablesEtb: accruedPayables.toFixed(2),
+    unearnedCustomerAdvancesCashBackedEtb: waterfall.unearnedCustomerAdvancesEtb,
+    accruedPayablesEtb: waterfall.tutorAndEmployeePayablesEtb,
+    taxPayablesEtb: waterfall.taxLiabilitiesEtb,
+    otherCommittedPaymentsEtb: waterfall.otherCommittedPaymentsEtb,
+    trueSpendableCashEtb: waterfall.trueSpendableCashEtb,
+    spendableCashWaterfall: waterfall,
     companyMarginEtb: toDecimal(accrualsAgg._sum.companyMarginEtb ?? 0).toFixed(2),
     operatingExpensesEtb: operatingExpenses.toFixed(2),
     netProfitEtb: netProfit.toFixed(2),
     activeCustomersCount: customersCount,
     activePayeesCount: payeesCount,
     completedDeliveriesCount,
+    whtComplianceGapsCount,
   };
 }
