@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TaxpayerCategory, CalendarPreference } from "@prisma/client";
+import { CalendarPreference, IndustryType, TaxpayerCategory } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   ConflictError,
@@ -8,6 +8,7 @@ import {
   ValidationError,
 } from "@/lib/errors";
 import { recordAuditEvent } from "./audit";
+import { ensureDefaultChartOfAccounts } from "@/modules/accounting/coa";
 import {
   assertPermission,
   PERMISSIONS,
@@ -23,6 +24,7 @@ export const createOrganizationSchema = z.object({
     .min(2)
     .max(60)
     .regex(/^[a-z0-9-]+$/, "Slug must contain lowercase letters, numbers, and hyphens only"),
+  industry: z.nativeEnum(IndustryType).default(IndustryType.GENERAL_SERVICES),
   legalName: z.string().trim().max(160).optional(),
   tinNumber: z.string().trim().max(40).optional(),
   taxpayerCategory: z.nativeEnum(TaxpayerCategory).default(TaxpayerCategory.UNSPECIFIED),
@@ -30,6 +32,7 @@ export const createOrganizationSchema = z.object({
 
 export const updateOrganizationSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
+  industry: z.nativeEnum(IndustryType).optional(),
   legalName: z.string().trim().max(160).nullable().optional(),
   tinNumber: z.string().trim().max(40).nullable().optional(),
   taxpayerCategory: z.nativeEnum(TaxpayerCategory).optional(),
@@ -69,6 +72,7 @@ export async function createOrganization(
       data: {
         name: parsed.data.name,
         slug: parsed.data.slug,
+        industry: parsed.data.industry,
         legalName: parsed.data.legalName ?? null,
         tinNumber: parsed.data.tinNumber ?? null,
         taxpayerCategory: parsed.data.taxpayerCategory,
@@ -103,6 +107,8 @@ export async function createOrganization(
         status: "ACTIVE",
       },
     });
+
+    await ensureDefaultChartOfAccounts(tx, org.id);
 
     if (options?.sessionId) {
       await tx.session.update({
@@ -171,6 +177,7 @@ export async function updateOrganizationProfile(
       where: { id: ctx.organizationId },
       data: {
         ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+        ...(parsed.data.industry !== undefined ? { industry: parsed.data.industry } : {}),
         ...(parsed.data.legalName !== undefined ? { legalName: parsed.data.legalName } : {}),
         ...(parsed.data.tinNumber !== undefined ? { tinNumber: parsed.data.tinNumber } : {}),
         ...(parsed.data.taxpayerCategory !== undefined
