@@ -1,27 +1,46 @@
-import { Wallet } from "lucide-react";
-import { EmptyState } from "@/components/empty-state";
+import {
+  listCashAccounts,
+  listCustomerInvoices,
+  listPayments,
+} from "@/modules/finance/service";
 import { requireServerActorContext } from "@/modules/identity/cookies";
+import { hasPermission, PERMISSIONS } from "@/modules/identity/permissions";
+import { listCustomers } from "@/modules/operations/service";
+import { ReceivablesClient } from "./receivables-client";
 
 export default async function ReceivablesPage() {
-  await requireServerActorContext();
+  const actor = await requireServerActorContext();
+  const canWrite = hasPermission(actor.permissions, PERMISSIONS.FINANCE_WRITE);
+
+  const [customers, cashAccounts, invoices, payments] = await Promise.all([
+    listCustomers(actor).catch(() => []),
+    listCashAccounts(actor).catch(() => []),
+    listCustomerInvoices(actor).catch(() => []),
+    listPayments(actor).catch(() => []),
+  ]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">
-          Payments & Receivables
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Customer invoices, ETB payment receipts with duplicate protection, and unearned vs. earned tuition tracking.
-        </p>
-      </div>
-
-      <EmptyState
-        icon={Wallet}
-        phaseLabel="Scheduled for Phase 2"
-        title="No customer invoices or ETB payments recorded"
-        description="Payments received before lessons are delivered will post to Unearned Tuition Liability rather than immediate revenue, keeping cash collected distinct from earned income."
-      />
-    </div>
+    <ReceivablesClient
+      canWrite={canWrite}
+      customers={customers.map((c) => ({ id: c.id, name: c.name }))}
+      cashAccounts={cashAccounts.map((ca) => ({ id: ca.id, name: ca.name }))}
+      invoices={invoices.map((inv) => ({
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        customerName: inv.customer.name,
+        totalEtb: inv.totalEtb.toString(),
+        outstandingEtb: inv.outstandingEtb,
+        status: inv.status,
+      }))}
+      payments={payments.map((p) => ({
+        id: p.id,
+        customerName: p.customer.name,
+        amountEtb: p.amountEtb.toString(),
+        paymentMethod: p.paymentMethod,
+        receivedAt: p.receivedAt.toISOString().slice(0, 10),
+        isAdvance: p.allocations[0]?.isAdvance ?? false,
+        idempotencyKey: p.idempotencyKey,
+      }))}
+    />
   );
 }

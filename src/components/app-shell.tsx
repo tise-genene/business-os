@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
-  GraduationCap,
+  Briefcase,
   Users,
   Wallet,
   Receipt,
@@ -28,9 +28,9 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Executive Overview", icon: LayoutDashboard },
-  { href: "/operations", label: "Students & Tutoring", icon: GraduationCap },
-  { href: "/tutors", label: "Tutors & Compensation", icon: Users },
-  { href: "/receivables", label: "Payments & Receivables", icon: Wallet },
+  { href: "/operations", label: "Customers & Delivery", icon: Briefcase },
+  { href: "/team", label: "Team & Payouts", icon: Users },
+  { href: "/receivables", label: "Invoices & Receivables", icon: Wallet },
   { href: "/expenses", label: "Expenses & Payables", icon: Receipt },
   { href: "/accounting", label: "Accounting & Ledger", icon: BookOpen },
   { href: "/tax", label: "Tax & Compliance", icon: Scale },
@@ -85,12 +85,16 @@ export function AppShell({
       <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-[#1e4d9b] text-white">
         <div className="border-b border-white/15 px-5 py-5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#c9a84c] font-bold text-[#163a76]">
-              EP
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#c9a84c] text-xs font-bold text-[#163a76]">
+              {actor.organizationName
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase() ?? "")
+                .join("") || "OS"}
             </div>
-            <div>
-              <p className="text-sm font-semibold tracking-tight text-white">
-                Eagle Pathway
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold tracking-tight text-white">
+                {actor.organizationName}
               </p>
               <p className="text-[11px] font-medium uppercase tracking-wider text-[#f3df9b]">
                 Business OS

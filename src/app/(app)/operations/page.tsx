@@ -1,27 +1,62 @@
-import { GraduationCap } from "lucide-react";
-import { EmptyState } from "@/components/empty-state";
 import { requireServerActorContext } from "@/modules/identity/cookies";
+import { hasPermission, PERMISSIONS } from "@/modules/identity/permissions";
+import {
+  listContracts,
+  listCustomers,
+  listDeliveries,
+  listPayees,
+  listPayoutPolicies,
+} from "@/modules/operations/service";
+import { OperationsClient } from "./operations-client";
 
 export default async function OperationsPage() {
   const actor = await requireServerActorContext();
+  const canWrite = hasPermission(actor.permissions, PERMISSIONS.OPERATIONS_WRITE);
+
+  const [customers, payees, policies, contracts, deliveries] =
+    await Promise.all([
+      listCustomers(actor),
+      listPayees(actor),
+      listPayoutPolicies(actor).catch(() => []),
+      listContracts(actor),
+      listDeliveries(actor),
+    ]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">
-          Students & Tutoring Operations
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Students, guardians, tutoring arrangements, lesson schedules, and attendance verification for {actor.organizationName}.
-        </p>
-      </div>
-
-      <EmptyState
-        icon={GraduationCap}
-        phaseLabel="Scheduled for Phase 2"
-        title="No students or tutoring arrangements recorded yet"
-        description="In Phase 2, this workspace will manage student enrollments, guardian billing contacts, tutor assignments, lesson schedules, and verified attendance used for revenue recognition."
-      />
-    </div>
+    <OperationsClient
+      canWrite={canWrite}
+      customers={customers.map((c) => ({
+        id: c.id,
+        name: c.name,
+        customerType: c.customerType,
+        phone: c.phone,
+      }))}
+      payees={payees.map((p) => ({
+        id: p.id,
+        fullName: p.fullName,
+        payeeType: p.payeeType,
+      }))}
+      policies={policies.map((p) => ({ id: p.id, name: p.name }))}
+      contracts={contracts.map((c) => ({
+        id: c.id,
+        customerName: c.customer.name,
+        payeeName: c.payee?.fullName ?? null,
+        title: c.title,
+        unitLabel: c.unitLabel,
+        unitPriceEtb: c.unitPriceEtb.toString(),
+        billingModel: c.billingModel,
+      }))}
+      deliveries={deliveries.map((d) => ({
+        id: d.id,
+        customerName: d.contract.customer.name,
+        payeeName: d.contract.payee?.fullName ?? null,
+        title: d.contract.title,
+        unitLabel: d.contract.unitLabel,
+        quantity: d.quantity.toString(),
+        status: d.status,
+        companyMarginEtb: d.accrual?.companyMarginEtb.toString() ?? null,
+        payableEtb: d.accrual?.payableEtb.toString() ?? null,
+      }))}
+    />
   );
 }

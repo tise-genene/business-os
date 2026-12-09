@@ -47,6 +47,7 @@ export function SettingsClient({
     id: string;
     name: string;
     slug: string;
+    industry: string;
     legalName: string;
     tinNumber: string;
     taxpayerCategory: string;
@@ -57,6 +58,7 @@ export function SettingsClient({
 }) {
   const router = useRouter();
   const [orgName, setOrgName] = useState(organization.name);
+  const [industry, setIndustry] = useState(organization.industry);
   const [legalName, setLegalName] = useState(organization.legalName);
   const [tinNumber, setTinNumber] = useState(organization.tinNumber);
   const [taxpayerCategory, setTaxpayerCategory] = useState(
@@ -76,6 +78,7 @@ export function SettingsClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: orgName,
+        industry,
         legalName: legalName || null,
         tinNumber: tinNumber || null,
         taxpayerCategory,
@@ -175,6 +178,26 @@ export function SettingsClient({
               onChange={(e) => setOrgName(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Industry / Business Model
+            </label>
+            <select
+              disabled={!canUpdateOrg}
+              value={industry}
+              onChange={(e) => setIndustry(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+            >
+              <option value="GENERAL_SERVICES">General Services</option>
+              <option value="CONSULTING_AGENCY">Consulting & Agency</option>
+              <option value="TRADING_RETAIL">Trading & Retail</option>
+              <option value="TECHNOLOGY_SAAS">Technology & Software</option>
+              <option value="EDUCATION_SERVICES">Education Services</option>
+              <option value="HEALTHCARE">Healthcare</option>
+              <option value="MANUFACTURING">Manufacturing</option>
+              <option value="OTHER">Other</option>
+            </select>
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">

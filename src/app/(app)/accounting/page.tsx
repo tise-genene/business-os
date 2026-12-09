@@ -1,25 +1,42 @@
-import { BookOpen } from "lucide-react";
-import { EmptyState } from "@/components/empty-state";
+import { listAccounts } from "@/modules/accounting/coa";
+import { listJournalEntries } from "@/modules/accounting/journal";
 import { requireServerActorContext } from "@/modules/identity/cookies";
+import { hasPermission, PERMISSIONS } from "@/modules/identity/permissions";
+import { AccountingClient } from "./accounting-client";
 
 export default async function AccountingPage() {
-  await requireServerActorContext();
+  const actor = await requireServerActorContext();
+  const canPost = hasPermission(actor.permissions, PERMISSIONS.ACCOUNTING_POST);
+
+  const [accounts, journals] = await Promise.all([
+    listAccounts(actor),
+    listJournalEntries(actor),
+  ]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Accounting & Ledger</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Chart of Accounts, immutable double-entry journal postings, General Ledger, and Trial Balance.
-        </p>
-      </div>
-
-      <EmptyState
-        icon={BookOpen}
-        phaseLabel="Scheduled for Phase 3"
-        title="Double-entry ledger engine queued for Phase 3"
-        description="Every posted journal entry will enforce exact ETB debit/credit balancing (DECIMAL 19,4), disallow silent edits or deletions, and require reversing entries for corrections."
-      />
-    </div>
+    <AccountingClient
+      canPost={canPost}
+      accounts={accounts.map((a) => ({
+        id: a.id,
+        code: a.code,
+        name: a.name,
+        type: a.type,
+        normalBalance: a.normalBalance,
+      }))}
+      journals={journals.map((j) => ({
+        id: j.id,
+        entryNumber: j.entryNumber,
+        entryDate: j.entryDate.toISOString().slice(0, 10),
+        description: j.description,
+        sourceType: j.sourceType,
+        status: j.status,
+        lines: j.lines.map((l) => ({
+          id: l.id,
+          accountLabel: `${l.account.code} ${l.account.name}`,
+          debitEtb: l.debitEtb.toString(),
+          creditEtb: l.creditEtb.toString(),
+        })),
+      }))}
+    />
   );
 }

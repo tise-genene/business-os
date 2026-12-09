@@ -1,39 +1,55 @@
-import { Scale } from "lucide-react";
-import { EmptyState } from "@/components/empty-state";
 import { prisma } from "@/lib/db";
 import { requireServerActorContext } from "@/modules/identity/cookies";
+import { hasPermission, PERMISSIONS } from "@/modules/identity/permissions";
+import { listTaxPeriods, listTaxRules } from "@/modules/tax/service";
+import { TaxClient } from "./tax-client";
 
 export default async function TaxPage() {
   const actor = await requireServerActorContext();
-  const org = await prisma.organization.findUnique({
-    where: { id: actor.organizationId },
-    select: { taxpayerCategory: true, tinNumber: true },
-  });
+  const canReview = hasPermission(actor.permissions, PERMISSIONS.REGULATORY_REVIEW);
+  const canApprove = hasPermission(actor.permissions, PERMISSIONS.REGULATORY_APPROVE);
+
+  const [org, rules, periods, approvedDocs] = await Promise.all([
+    prisma.organization.findUnique({
+      where: { id: actor.organizationId },
+      select: { taxpayerCategory: true, tinNumber: true },
+    }),
+    listTaxRules(actor).catch(() => []),
+    listTaxPeriods(actor).catch(() => []),
+    prisma.regulatoryDocument.findMany({
+      where: { reviewStatus: "APPROVED" },
+      select: { id: true, title: true, documentIdentifier: true },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Tax & Compliance</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Taxpayer Category:{" "}
-          <span className="font-semibold text-slate-800">
-            {org?.taxpayerCategory ?? "UNSPECIFIED"}
-          </span>{" "}
-          · TIN:{" "}
-          <span className="font-semibold text-slate-800">
-            {org?.tinNumber ?? "Not configured"}
-          </span>
-        </p>
-      </div>
-
-      <EmptyState
-        icon={Scale}
-        phaseLabel="Scheduled for Phase 4"
-        title="No approved Ethiopian tax rules activated yet"
-        description="Tax calculation rules are never hardcoded. Rules activate only after official documents pass human verification in the Regulatory Intelligence workspace."
-        actionHref="/regulatory"
-        actionLabel="Open Regulatory Intelligence"
-      />
-    </div>
+    <TaxClient
+      canReview={canReview}
+      canApprove={canApprove}
+      taxpayerCategory={org?.taxpayerCategory ?? "UNSPECIFIED"}
+      tinNumber={org?.tinNumber ?? "Not configured"}
+      approvedDocs={approvedDocs}
+      rules={rules.map((r) => ({
+        id: r.id,
+        ruleCode: r.ruleCode,
+        name: r.name,
+        taxCategory: r.taxCategory,
+        taxpayerCategory: r.taxpayerCategory,
+        ratePercent: r.ratePercent?.toString() ?? null,
+        effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
+        effectiveTo: r.effectiveTo ? r.effectiveTo.toISOString().slice(0, 10) : null,
+        approvalStatus: r.approvalStatus,
+        documentTitle: r.document.title,
+      }))}
+      periods={periods.map((p) => ({
+        id: p.id,
+        taxCategory: p.taxCategory,
+        periodLabel: p.periodLabel,
+        ethiopianPeriodLabel: p.ethiopianPeriodLabel ?? "",
+        filingDueDate: p.filingDueDate.toISOString().slice(0, 10),
+        status: p.status,
+      }))}
+    />
   );
 }

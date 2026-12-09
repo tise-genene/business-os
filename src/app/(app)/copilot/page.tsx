@@ -1,25 +1,44 @@
-import { Bot } from "lucide-react";
-import { EmptyState } from "@/components/empty-state";
+import {
+  listCopilotSessions,
+  listPendingProposedActions,
+} from "@/modules/copilot/service";
 import { requireServerActorContext } from "@/modules/identity/cookies";
+import { hasPermission, PERMISSIONS } from "@/modules/identity/permissions";
+import { CopilotClient } from "./copilot-client";
 
 export default async function CopilotPage() {
-  await requireServerActorContext();
+  const actor = await requireServerActorContext();
+  const canQuery = hasPermission(actor.permissions, PERMISSIONS.COPILOT_QUERY);
+  const canApprove = hasPermission(actor.permissions, PERMISSIONS.COPILOT_APPROVE);
+
+  const [sessions, proposedActions] = canQuery
+    ? await Promise.all([
+        listCopilotSessions(actor),
+        listPendingProposedActions(actor),
+      ])
+    : [[], []];
+
+  const latestSession = sessions[0] ?? null;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">AI Business Copilot</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Source-grounded financial Q&A and human-approved operational proposals.
-        </p>
-      </div>
-
-      <EmptyState
-        icon={Bot}
-        phaseLabel="Scheduled for Phase 5"
-        title="AI Copilot awaits Phase 2–4 deterministic services"
-        description="The copilot uses read-only tools by default, deterministic server-side accounting calculations, legal citations from approved regulatory documents, and explicit human approval before any mutation."
-      />
-    </div>
+    <CopilotClient
+      canQuery={canQuery}
+      canApprove={canApprove}
+      initialSessionId={latestSession?.id ?? null}
+      initialMessages={
+        latestSession?.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+        })) ?? []
+      }
+      proposedActions={proposedActions.map((a) => ({
+        id: a.id,
+        actionType: a.actionType,
+        summary: a.summary,
+        status: a.status,
+        requestedByName: a.requestedBy.fullName,
+      }))}
+    />
   );
 }

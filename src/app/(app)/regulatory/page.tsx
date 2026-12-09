@@ -25,6 +25,7 @@ export default async function RegulatoryPage() {
       include: {
         source: { select: { id: true, name: true } },
         supersedesDocument: { select: { id: true, title: true, versionNumber: true } },
+        provisions: { select: { id: true, articleNumber: true, heading: true } },
       },
       orderBy: { createdAt: "desc" },
       take: 30,
@@ -50,6 +51,9 @@ export default async function RegulatoryPage() {
         verificationStatus: s.verificationStatus,
         verificationNotes: s.verificationNotes,
         verifiedByName: s.verifiedBy?.fullName ?? null,
+        lastSuccessfulCheckAt: s.lastSuccessfulCheckAt
+          ? s.lastSuccessfulCheckAt.toISOString()
+          : null,
         announcementsCount: s._count.announcements,
         documentsCount: s._count.documents,
       }))}
@@ -75,6 +79,9 @@ export default async function RegulatoryPage() {
         versionNumber: d.versionNumber,
         reviewStatus: d.reviewStatus,
         contentHash: d.contentHash,
+        originalUrl: d.originalUrl,
+        extractedPreview: d.extractedText ? d.extractedText.slice(0, 320) : null,
+        provisionsCount: d.provisions.length,
         effectiveDate: d.effectiveDate ? d.effectiveDate.toISOString().slice(0, 10) : null,
         supersedesTitle: d.supersedesDocument
           ? `${d.supersedesDocument.title} (v${d.supersedesDocument.versionNumber})`

@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ShieldAlert, ShieldCheck, FileText, Radio } from "lucide-react";
+import { ShieldAlert, ShieldCheck, FileText, Radio, RefreshCw } from "lucide-react";
 
 interface SourceRow {
   id: string;
@@ -18,6 +18,7 @@ interface SourceRow {
   verificationStatus: string;
   verificationNotes: string | null;
   verifiedByName: string | null;
+  lastSuccessfulCheckAt: string | null;
   announcementsCount: number;
   documentsCount: number;
 }
@@ -45,6 +46,9 @@ interface DocumentRow {
   versionNumber: number;
   reviewStatus: string;
   contentHash: string;
+  originalUrl: string | null;
+  extractedPreview: string | null;
+  provisionsCount: number;
   effectiveDate: string | null;
   supersedesTitle: string | null;
 }
@@ -76,6 +80,34 @@ export function RegulatoryClient({
   const [docType, setDocType] = useState("DIRECTIVE");
   const [docEffectiveDate, setDocEffectiveDate] = useState("");
   const [docText, setDocText] = useState("");
+
+  async function handleLiveFetch(sourceId?: string) {
+    setError(null);
+    setMessage(null);
+    setBusyId(sourceId ?? "ALL");
+    try {
+      const res = await fetch("/api/regulatory/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sourceId ? { sourceId } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Live fetch failed");
+        return;
+      }
+      if (data.result) {
+        setMessage(
+          `Fetched ${data.result.sourceName}: ${data.result.itemsDiscovered} links discovered, ${data.result.itemsNew} new announcement(s), ${data.result.documentsDownloaded ?? 0} PDF(s) extracted.`,
+        );
+      } else {
+        setMessage(`Checked ${data.summary?.length ?? 0} verified regulatory source(s).`);
+      }
+      router.refresh();
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function handleVerifySource(sourceId: string, status: "VERIFIED" | "REJECTED") {
     setError(null);
@@ -193,13 +225,26 @@ export function RegulatoryClient({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">
-          Ethiopian Regulatory Intelligence & Review
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Source-grounded compliance pipeline. Unverified sources and unapproved documents never become authoritative tax rules.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Ethiopian Regulatory Intelligence & Review
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Live ingestion from verified official sources, Amharic/English document extraction, and human approval gates.
+          </p>
+        </div>
+        {canReview ? (
+          <button
+            type="button"
+            disabled={busyId === "ALL"}
+            onClick={() => handleLiveFetch()}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#1e4d9b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163a76] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busyId === "ALL" ? "animate-spin" : ""}`} />
+            {busyId === "ALL" ? "Checking Verified Sources..." : "Fetch Live Updates Now"}
+          </button>
+        ) : null}
       </div>
 
       {error ? (
@@ -228,62 +273,73 @@ export function RegulatoryClient({
           ) : null}
         </div>
 
-        {sources.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            No regulatory sources registered yet. Run <code className="rounded bg-slate-100 px-1.5 py-0.5">npm run db:seed</code> to populate initial Ethiopian institutions.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                  <th className="py-2 pr-4">Source / Institution</th>
-                  <th className="py-2 pr-4">Type & Jurisdiction</th>
-                  <th className="py-2 pr-4">Endpoint</th>
-                  <th className="py-2 pr-4">Verification</th>
-                  <th className="py-2">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {sources.map((s) => (
-                  <tr key={s.id} className="align-top">
-                    <td className="py-3 pr-4">
-                      <p className="font-semibold text-slate-900">{s.name}</p>
-                      <p className="text-xs text-slate-500">{s.organizationName}</p>
-                    </td>
-                    <td className="py-3 pr-4 text-xs text-slate-600">
-                      <p className="font-medium">{s.sourceType}</p>
-                      <p>{s.jurisdiction}</p>
-                    </td>
-                    <td className="py-3 pr-4 text-xs">
-                      {s.officialWebsiteUrl ? (
-                        <div className="truncate text-[#1e4d9b]">{s.officialWebsiteUrl}</div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th className="py-2 pr-4">Source / Institution</th>
+                <th className="py-2 pr-4">Type & Jurisdiction</th>
+                <th className="py-2 pr-4">Endpoint</th>
+                <th className="py-2 pr-4">Verification</th>
+                <th className="py-2">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {sources.map((s) => (
+                <tr key={s.id} className="align-top">
+                  <td className="py-3 pr-4">
+                    <p className="font-semibold text-slate-900">{s.name}</p>
+                    <p className="text-xs text-slate-500">{s.organizationName}</p>
+                  </td>
+                  <td className="py-3 pr-4 text-xs text-slate-600">
+                    <p className="font-medium">{s.sourceType}</p>
+                    <p>{s.jurisdiction}</p>
+                  </td>
+                  <td className="py-3 pr-4 text-xs">
+                    {s.officialWebsiteUrl ? (
+                      <div className="truncate text-[#1e4d9b]">{s.officialWebsiteUrl}</div>
+                    ) : null}
+                    {s.telegramChannelUrl ? (
+                      <div className="truncate text-slate-600">{s.telegramChannelUrl}</div>
+                    ) : null}
+                    {s.lastSuccessfulCheckAt ? (
+                      <div className="text-[10px] text-slate-400">
+                        Last check: {s.lastSuccessfulCheckAt.slice(0, 16).replace("T", " ")}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="py-3 pr-4">
+                    {s.verificationStatus === "VERIFIED" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        VERIFIED
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                        {s.verificationStatus}
+                      </span>
+                    )}
+                    {s.verificationNotes ? (
+                      <p className="mt-1 max-w-xs text-[11px] text-slate-500">
+                        {s.verificationNotes}
+                      </p>
+                    ) : null}
+                  </td>
+                  <td className="py-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {canReview && s.verificationStatus === "VERIFIED" ? (
+                        <button
+                          type="button"
+                          disabled={busyId === s.id}
+                          onClick={() => handleLiveFetch(s.id)}
+                          className="rounded border border-[#1e4d9b]/40 bg-[#eef3fb] px-2.5 py-1 text-xs font-medium text-[#1e4d9b] hover:bg-[#dfe9f8]"
+                        >
+                          {busyId === s.id ? "Fetching..." : "Fetch Now"}
+                        </button>
                       ) : null}
-                      {s.telegramChannelUrl ? (
-                        <div className="truncate text-slate-600">{s.telegramChannelUrl}</div>
-                      ) : null}
-                    </td>
-                    <td className="py-3 pr-4">
-                      {s.verificationStatus === "VERIFIED" ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          VERIFIED
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
-                          <ShieldAlert className="h-3.5 w-3.5" />
-                          {s.verificationStatus}
-                        </span>
-                      )}
-                      {s.verificationNotes ? (
-                        <p className="mt-1 max-w-xs text-[11px] text-slate-500">
-                          {s.verificationNotes}
-                        </p>
-                      ) : null}
-                    </td>
-                    <td className="py-3">
                       {canApprove && s.verificationStatus !== "VERIFIED" ? (
-                        <div className="flex gap-1.5">
+                        <>
                           <button
                             type="button"
                             disabled={busyId === s.id}
@@ -300,19 +356,15 @@ export function RegulatoryClient({
                           >
                             Reject
                           </button>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-slate-400">
-                          {s.verifiedByName ? `By ${s.verifiedByName}` : "No action"}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                        </>
+                      ) : null}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -322,7 +374,7 @@ export function RegulatoryClient({
           </h2>
           {announcements.length === 0 ? (
             <p className="text-sm text-slate-500">
-              No announcements ingested yet. Run <code className="rounded bg-slate-100 px-1.5 py-0.5">npm run regulatory:check</code> after verifying a Telegram channel.
+              No announcements ingested yet. Click &ldquo;Fetch Live Updates Now&rdquo; above or run <code className="rounded bg-slate-100 px-1.5 py-0.5">npm run regulatory:check</code>.
             </p>
           ) : (
             <div className="space-y-3">
@@ -334,10 +386,10 @@ export function RegulatoryClient({
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[#1e4d9b]">{a.sourceName}</span>
                     <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                      {a.classification} · {a.reviewStatus}
+                      {a.language} · {a.classification} · {a.reviewStatus}
                     </span>
                   </div>
-                  <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-xs text-slate-700">
+                  <p className="mt-2 line-clamp-4 whitespace-pre-wrap text-xs text-slate-700">
                     {a.rawText}
                   </p>
                   <p className="mt-1.5 font-mono text-[10px] text-slate-400">
@@ -378,7 +430,7 @@ export function RegulatoryClient({
             <div className="mb-3 flex items-center gap-2">
               <FileText className="h-5 w-5 text-[#1e4d9b]" />
               <h2 className="text-base font-semibold text-slate-900">
-                Legal Documents & Version Provenance ({documents.length})
+                Legal Documents & Extracted Provisions ({documents.length})
               </h2>
             </div>
 
@@ -399,9 +451,14 @@ export function RegulatoryClient({
                           {d.title} (v{d.versionNumber})
                         </p>
                         <p className="text-xs text-slate-500">
-                          {d.sourceName} · {d.taxCategory} · {d.documentType}
+                          {d.sourceName} · {d.taxCategory} · {d.documentType} · {d.provisionsCount} provision(s)
                           {d.effectiveDate ? ` · Effective ${d.effectiveDate}` : ""}
                         </p>
+                        {d.extractedPreview ? (
+                          <p className="mt-1.5 whitespace-pre-wrap rounded bg-slate-50 p-2 text-[11px] text-slate-600">
+                            {d.extractedPreview}...
+                          </p>
+                        ) : null}
                       </div>
                       <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
                         {d.reviewStatus}
@@ -434,7 +491,7 @@ export function RegulatoryClient({
           {canReview && sources.length > 0 ? (
             <form
               onSubmit={handleRegisterDocument}
-              className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-3"
+              className="space-y-3 rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
             >
               <h3 className="text-sm font-semibold text-slate-900">
                 Register Official Document for Review

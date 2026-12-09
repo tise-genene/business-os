@@ -53,6 +53,7 @@ export default async function SettingsPage() {
         id: organization.id,
         name: organization.name,
         slug: organization.slug,
+        industry: organization.industry,
         legalName: organization.legalName ?? "",
         tinNumber: organization.tinNumber ?? "",
         taxpayerCategory: organization.taxpayerCategory,
