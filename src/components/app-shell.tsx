@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  LayoutDashboard,
+  Inbox,
   Briefcase,
   Users,
   Wallet,
@@ -26,18 +26,43 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Executive Overview", icon: LayoutDashboard },
-  { href: "/operations", label: "Customers & Delivery", icon: Briefcase },
-  { href: "/team", label: "Team & Payouts", icon: Users },
-  { href: "/receivables", label: "Invoices & Receivables", icon: Wallet },
-  { href: "/expenses", label: "Expenses & Payables", icon: Receipt },
-  { href: "/accounting", label: "Accounting & Ledger", icon: BookOpen },
-  { href: "/tax", label: "Tax & Compliance", icon: Scale },
-  { href: "/regulatory", label: "Regulatory Intelligence", icon: ShieldCheck },
-  { href: "/copilot", label: "AI Copilot", icon: Bot },
-  { href: "/reports", label: "Financial Reports", icon: FileBarChart2 },
-  { href: "/settings", label: "Settings & Access", icon: Settings },
+interface NavGroup {
+  heading: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    heading: "Command & AI",
+    items: [
+      { href: "/dashboard", label: "Command Inbox", icon: Inbox },
+      { href: "/copilot", label: "AI Copilot", icon: Bot },
+    ],
+  },
+  {
+    heading: "Money & Operations",
+    items: [
+      { href: "/receivables", label: "Invoices & Receivables", icon: Wallet },
+      { href: "/expenses", label: "Expenses & WHT", icon: Receipt },
+      { href: "/operations", label: "Customers & Delivery", icon: Briefcase },
+      { href: "/team", label: "Team & Payouts", icon: Users },
+    ],
+  },
+  {
+    heading: "Ledger & Reports",
+    items: [
+      { href: "/accounting", label: "Accounting & Ledger", icon: BookOpen },
+      { href: "/reports", label: "Financial Reports", icon: FileBarChart2 },
+    ],
+  },
+  {
+    heading: "Tax Shield & Admin",
+    items: [
+      { href: "/tax", label: "Tax & Compliance", icon: Scale },
+      { href: "/regulatory", label: "Regulatory Feed", icon: ShieldCheck },
+      { href: "/settings", label: "Settings & Access", icon: Settings },
+    ],
+  },
 ];
 
 interface AppShellProps {
@@ -105,7 +130,7 @@ export function AppShell({
           <div className="mt-4">
             <label className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-blue-100">
               <Building2 className="h-3.5 w-3.5" />
-              Active Organization
+              Active Workspace
             </label>
             <select
               value={actor.organizationId}
@@ -122,25 +147,35 @@ export function AppShell({
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href || pathname.startsWith(item.href + "/");
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                  active
-                    ? "bg-white text-[#1e4d9b] shadow-xs"
-                    : "text-blue-100 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.heading}>
+              <p className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-blue-200/80">
+                {group.heading}
+              </p>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active =
+                    pathname === item.href || pathname.startsWith(item.href + "/");
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                        active
+                          ? "bg-white text-[#1e4d9b] shadow-xs"
+                          : "text-blue-100 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
         <div className="border-t border-white/15 px-4 py-4">
