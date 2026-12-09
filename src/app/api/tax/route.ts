@@ -1,4 +1,9 @@
-import { TaxpayerCategory } from "@prisma/client";
+import {
+  SupplierWhtStatus,
+  TaxpayerCategory,
+  TransactionClassification,
+  WhtSupplyType,
+} from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { ValidationError } from "@/lib/errors";
 import { handleRouteError } from "@/lib/http";
@@ -12,6 +17,7 @@ import {
   listTaxPeriods,
   listTaxRules,
 } from "@/modules/tax/service";
+import { evaluateWhtEligibility } from "@/modules/tax/wht-engine";
 
 export async function GET() {
   try {
@@ -52,6 +58,22 @@ export async function POST(request: NextRequest) {
             taxpayerCategory: (payload.taxpayerCategory ??
               "VAT_REGISTERED") as TaxpayerCategory,
             asOfDate: new Date(String(payload.asOfDate ?? new Date().toISOString())),
+          }),
+        });
+      case "evaluateWht":
+        return NextResponse.json({
+          evaluation: await evaluateWhtEligibility({
+            organizationId: ctx.organizationId,
+            classification: (payload.classification ??
+              TransactionClassification.SUPPLIER_PAYMENT) as TransactionClassification,
+            supplyType: (payload.supplyType ?? WhtSupplyType.SERVICES) as WhtSupplyType,
+            supplierStatus: (payload.supplierStatus ??
+              SupplierWhtStatus.TIN_AND_LICENSE) as SupplierWhtStatus,
+            grossAmountEtb: String(payload.grossAmountEtb ?? "0"),
+            transactionDate: new Date(
+              String(payload.transactionDate ?? new Date().toISOString()),
+            ),
+            requireApprovedRules: Boolean(payload.requireApprovedRules ?? false),
           }),
         });
       default:
