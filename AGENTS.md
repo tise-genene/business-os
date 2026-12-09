@@ -33,4 +33,5 @@ This repository powers **Eagle Pathway Business OS** for Eagle Pathway Education
 - **Strict TypeScript**: `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes` where practical. Validate all external inputs with `zod`.
 - **Modular Boundaries**: Keep UI (`src/app`, `src/components`) thin; place business rules in `src/modules/<domain>/`.
 - **Tests Are Mandatory**: Auth, RBAC, tenant isolation, audit logging, financial calculations, journal balancing, idempotency, tax effective-dating, and AI permission gates must have automated tests. Never skip failing tests.
+- **Automated Verification Harness**: Before concluding any code change, run `npm run verify` (`scripts/verify-invariants.mjs`, `tsc --noEmit`, `next lint`) and run `vitest` strictly against `eagle_pathway_test` (never `eagle_pathway_dev`). Check `.agents/skills/` for domain runbooks (`verify-pipeline`, `prisma-windows-workflow`, `ethiopian-tax-rule-authoring`).
 - **Documentation Sync**: Update `docs/` whenever architecture, schema, or phase status changes.
