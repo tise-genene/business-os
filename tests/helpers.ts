@@ -23,6 +23,7 @@ export async function resetTestDatabase(): Promise<void> {
       "RegulatorySource",
       "JournalEntryLine",
       "JournalEntry",
+      "InboxTransaction",
       "Expense",
       "PayeeAccrual",
       "PaymentAllocation",

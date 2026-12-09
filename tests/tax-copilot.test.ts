@@ -3,13 +3,18 @@ import {
   AuthorityLevel,
   CustomerType,
   Jurisdiction,
+  LegalInterpretationStatus,
   ProposedActionStatus,
   RegulatoryClassification,
   RegulatorySourceType,
+  ReviewStatus,
   SourceVerificationStatus,
   TaxCalculationMethod,
+  TaxTransactionScope,
   TaxpayerCategory,
+  ThresholdOperator,
 } from "@prisma/client";
+import { sha256Hex } from "@/lib/crypto";
 import { ForbiddenError } from "@/lib/errors";
 import { askCopilot, decideProposedAction } from "@/modules/copilot/service";
 import { getExecutiveMetrics, listCashAccounts } from "@/modules/finance/service";
@@ -234,7 +239,86 @@ describe("Tax Effective-Dating, Document Extraction, and AI Copilot Guardrails",
     expect(metrics.unearnedRevenueEtb).toBe("20000.00");
     expect(metrics.revenueEarnedEtb).toBe("0.00");
 
-    // Expense prompt: explains operating expense & WHT/VAT breakdown, proposes RECORD_EXPENSE without mutating ledger until approved
+    // When NO TaxRule is in PostgreSQL yet, copilot MUST NOT invent WHT rates
+    const noRuleRes = await askCopilot(ownerCtx, {
+      prompt: "i paid a mural art girl decorated our office 27000etb, what does that mean ?",
+    });
+    expect(noRuleRes.message.content).toContain("No versioned WHT TaxRule found");
+    await prisma.copilotSession.delete({ where: { id: noRuleRes.session.id } });
+
+    // Seed versioned WHT TaxRules (3% with TIN & 30% non-TIN) into DB so copilot evaluates real DB rules
+    const whtSrc = await prisma.regulatorySource.create({
+      data: {
+        name: "MoR Legal Repo Copilot Test",
+        organizationName: "Ministry of Revenue",
+        sourceType: RegulatorySourceType.LEGAL_REPOSITORY,
+        jurisdiction: Jurisdiction.FEDERAL,
+        topics: ["WITHHOLDING_TAX"],
+        authorityLevel: AuthorityLevel.PRIMARY_LEGISLATION,
+        verificationStatus: SourceVerificationStatus.VERIFIED,
+        verifiedByUserId: owner.user.id,
+        verifiedAt: new Date("2025-07-07"),
+      },
+    });
+    const whtDoc = await prisma.regulatoryDocument.create({
+      data: {
+        sourceId: whtSrc.id,
+        documentIdentifier: "Proc. No. 1395/2025",
+        title: "Income Tax (Amendment) Proclamation No. 1395/2025",
+        documentType: RegulatoryClassification.AMENDMENT,
+        jurisdiction: Jurisdiction.FEDERAL,
+        taxCategory: "WITHHOLDING_TAX",
+        effectiveDate: new Date("2025-07-07"),
+        contentHash: sha256Hex("copilot-wht-seed-1395"),
+        reviewStatus: ReviewStatus.APPROVED,
+        reviewedByUserId: owner.user.id,
+        reviewedAt: new Date("2025-07-07"),
+      },
+    });
+    await prisma.taxRule.createMany({
+      data: [
+        {
+          documentId: whtDoc.id,
+          ruleCode: "ET_WHT_SERVICES_TIN_2025",
+          name: "Domestic Services WHT (3%, > ETB 10,000)",
+          taxCategory: "WITHHOLDING_TAX",
+          taxpayerCategory: TaxpayerCategory.VAT_REGISTERED,
+          transactionScope: TaxTransactionScope.SERVICES,
+          calculationMethod: TaxCalculationMethod.PERCENTAGE,
+          ratePercent: "3.0000",
+          thresholdEtb: "10000.0000",
+          thresholdOperator: ThresholdOperator.GT,
+          requiresSupplierTin: true,
+          withholdingAgentOnly: true,
+          legalInterpretationStatus: LegalInterpretationStatus.UNRESOLVED_PROFESSIONAL_REVIEW,
+          effectiveFrom: new Date("2025-07-07"),
+          approvalStatus: ReviewStatus.APPROVED,
+          approvedByUserId: owner.user.id,
+          approvedAt: new Date("2025-07-07"),
+        },
+        {
+          documentId: whtDoc.id,
+          ruleCode: "ET_WHT_NO_TIN_PENAL_2025",
+          name: "Non-TIN / Unlicensed Supplier WHT (30%)",
+          taxCategory: "WITHHOLDING_TAX",
+          taxpayerCategory: TaxpayerCategory.VAT_REGISTERED,
+          transactionScope: TaxTransactionScope.SERVICES,
+          calculationMethod: TaxCalculationMethod.PERCENTAGE,
+          ratePercent: "30.0000",
+          thresholdEtb: "10000.0000",
+          thresholdOperator: ThresholdOperator.GT,
+          requiresSupplierTin: false,
+          withholdingAgentOnly: true,
+          legalInterpretationStatus: LegalInterpretationStatus.VERIFIED_STATUTORY,
+          effectiveFrom: new Date("2025-07-07"),
+          approvalStatus: ReviewStatus.APPROVED,
+          approvedByUserId: owner.user.id,
+          approvedAt: new Date("2025-07-07"),
+        },
+      ],
+    });
+
+    // Expense prompt: now evaluates DB versioned WHT rules (810.00 @ 3%, 8,100.00 @ 30% non-TIN) and proposes RECORD_EXPENSE
     const expRes = await askCopilot(ownerCtx, {
       prompt: "i paid a mural art girl decorated our office 27000etb, what does that mean ?",
     });
