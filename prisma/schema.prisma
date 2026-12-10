@@ -136,6 +136,18 @@ enum DeliveryStatus {
   CANCELLED
 }
 
+enum CatalogItemType {
+  SERVICE
+  GOODS
+  SUBSCRIPTION
+}
+
+enum InventoryMovementType {
+  PURCHASE_RECEIPT
+  SALE_ISSUE
+  ADJUSTMENT
+}
+
 enum PayoutCalculationType {
   PERCENTAGE_SPLIT
   FIXED_FEE
@@ -405,10 +417,14 @@ model Organization {
   accounts           Account[]
   journalEntries     JournalEntry[]
   journalLines       JournalEntryLine[]
-  taxPeriods         TaxPeriod[]
-  regulatoryAlerts   RegulatoryAlert[]
-  copilotSessions    CopilotSession[]
-  proposedActions    CopilotProposedAction[]
+  taxPeriods           TaxPeriod[]
+  regulatoryAlerts     RegulatoryAlert[]
+  copilotSessions      CopilotSession[]
+  proposedActions      CopilotProposedAction[]
+  tenantExtensions     TenantExtension[]
+  organizationPolicies OrganizationPolicy[]
+  catalogItems         CatalogItem[]
+  inventoryMovements   InventoryMovement[]
 }
 
 model Role {
@@ -807,10 +823,12 @@ model Account {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  cashAccounts CashAccount[]
-  expenses     Expense[]          @relation("ExpenseCategoryAccount")
-  journalLines JournalEntryLine[]
+  organization        Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  cashAccounts        CashAccount[]
+  expenses            Expense[]          @relation("ExpenseCategoryAccount")
+  journalLines        JournalEntryLine[]
+  catalogRevenueItems CatalogItem[]      @relation("CatalogItemRevenueAccount")
+  catalogCostItems    CatalogItem[]      @relation("CatalogItemCostAccount")
 
   @@unique([organizationId, code])
   @@index([organizationId, type])
@@ -1128,4 +1146,88 @@ model CopilotProposedAction {
   reviewedBy   User?          @relation("ActionReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, status, createdAt])
+}
+
+// ============================================================
+// UNIVERSAL EXTENSIONS, CONFIGURABLE POLICIES & CATALOG CORE
+// ============================================================
+
+model TenantExtension {
+  id             String   @id @default(cuid())
+  organizationId String
+  extensionKey   String
+  isEnabled      Boolean  @default(true)
+  config         Json     @default("{}")
+  installedAt    DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, extensionKey])
+  @@index([organizationId, isEnabled])
+}
+
+model OrganizationPolicy {
+  id              String    @id @default(cuid())
+  organizationId  String
+  policyKey       String
+  value           Json
+  effectiveFrom   DateTime  @db.Date
+  effectiveTo     DateTime? @db.Date
+  updatedByUserId String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, policyKey, effectiveFrom])
+  @@index([organizationId, policyKey, effectiveFrom])
+}
+
+model CatalogItem {
+  id                String          @id @default(cuid())
+  organizationId    String
+  sku               String
+  name              String
+  itemType          CatalogItemType @default(SERVICE)
+  defaultSupplyType WhtSupplyType   @default(SERVICES)
+  unitLabel         String          @default("Unit")
+  unitPriceEtb      Decimal         @db.Decimal(19, 4)
+  revenueAccountId  String?
+  costAccountId     String?
+  isActive          Boolean         @default(true)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  revenueAccount     Account?            @relation("CatalogItemRevenueAccount", fields: [revenueAccountId], references: [id], onDelete: SetNull)
+  costAccount        Account?            @relation("CatalogItemCostAccount", fields: [costAccountId], references: [id], onDelete: SetNull)
+  inventoryMovements InventoryMovement[]
+
+  @@unique([organizationId, sku])
+  @@index([organizationId, itemType, isActive])
+}
+
+// ============================================================
+// RETAIL / INVENTORY EXTENSION (TENANT-ISOLATED VIA ext.retail_inventory)
+// ============================================================
+
+model InventoryMovement {
+  id              String                @id @default(cuid())
+  organizationId  String
+  catalogItemId   String
+  movementType    InventoryMovementType
+  quantityDelta   Decimal               @db.Decimal(12, 4)
+  unitCostEtb     Decimal               @db.Decimal(19, 4)
+  totalCostEtb    Decimal               @db.Decimal(19, 4)
+  referenceNumber String?
+  occurredAt      DateTime
+  journalEntryId  String?
+  notes           String?
+  createdAt       DateTime              @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  catalogItem  CatalogItem  @relation(fields: [catalogItemId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, catalogItemId, occurredAt])
 }

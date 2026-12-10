@@ -47,6 +47,13 @@ export const DEFAULT_ETHIOPIAN_COA: DefaultAccountTemplate[] = [
     systemRole: "AR_DEFAULT",
   },
   {
+    code: "1200",
+    name: "Inventory Asset (ETB)",
+    type: AccountType.ASSET,
+    normalBalance: NormalBalance.DEBIT,
+    systemRole: "INVENTORY_ASSET",
+  },
+  {
     code: "2010",
     name: "Unearned / Deferred Revenue",
     type: AccountType.LIABILITY,
@@ -108,6 +115,13 @@ export const DEFAULT_ETHIOPIAN_COA: DefaultAccountTemplate[] = [
     type: AccountType.EXPENSE,
     normalBalance: NormalBalance.DEBIT,
     systemRole: "DIRECT_DELIVERY_COST",
+  },
+  {
+    code: "5015",
+    name: "Cost of Goods Sold",
+    type: AccountType.EXPENSE,
+    normalBalance: NormalBalance.DEBIT,
+    systemRole: "COST_OF_GOODS_SOLD",
   },
   {
     code: "5020",
