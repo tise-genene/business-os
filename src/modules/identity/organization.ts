@@ -14,6 +14,7 @@ import {
 } from "@/lib/errors";
 import { recordAuditEvent } from "./audit";
 import { ensureDefaultChartOfAccounts } from "@/modules/accounting/coa";
+import { provisionDefaultExtensionsInTx } from "@/modules/extensions/service";
 import {
   assertPermission,
   PERMISSIONS,
@@ -120,6 +121,7 @@ export async function createOrganization(
     });
 
     await ensureDefaultChartOfAccounts(tx, org.id);
+    await provisionDefaultExtensionsInTx(tx, org.id, org.industry);
 
     if (options?.sessionId) {
       await tx.session.update({

@@ -11,6 +11,7 @@ import {
 import Decimal from "decimal.js";
 import { prisma } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
+import { getOrganizationPolicyValue } from "@/modules/extensions/service";
 import { getSpendableCashWaterfall } from "@/modules/finance/service";
 import {
   assertPermission,
@@ -60,6 +61,8 @@ export async function runDataQualityMonitor(
     failedCheckRuns,
     pendingTaxRulesCount,
     waterfall,
+    duplicateWindowHours,
+    duplicateConfidenceThreshold,
   ] = await Promise.all([
     prisma.payment.findMany({
       where: {
@@ -113,18 +116,29 @@ export async function runDataQualityMonitor(
       where: { approvalStatus: ReviewStatus.PENDING },
     }),
     getSpendableCashWaterfall(ctx),
+    getOrganizationPolicyValue<number>(
+      ctx.organizationId,
+      "finance.duplicate_window_hours",
+      48,
+    ),
+    getOrganizationPolicyValue<number>(
+      ctx.organizationId,
+      "finance.duplicate_block_confidence",
+      0.8,
+    ),
   ]);
 
+  const dupWindowMs = Math.max(1, Number(duplicateWindowHours)) * 60 * 60 * 1000;
   const findings: DataQualityFinding[] = [];
 
-  // 1. Duplicate transaction detection (same vendor/customer + same ETB amount within 48h, or flagged inbox dup)
+  // 1. Duplicate transaction detection (same vendor/customer + same ETB amount within configured window, or flagged inbox dup)
   const duplicateSampleIds: string[] = [];
   const expenseBuckets = new Map<string, Array<{ id: string; time: number }>>();
   for (const exp of expenses) {
     const key = `${exp.vendorName.trim().toLowerCase()}|${toDecimal(exp.amountEtb).toFixed(2)}`;
     const list = expenseBuckets.get(key) ?? [];
     const expTime = exp.expenseDate.getTime();
-    if (list.some((prev) => Math.abs(prev.time - expTime) <= 48 * 60 * 60 * 1000)) {
+    if (list.some((prev) => Math.abs(prev.time - expTime) <= dupWindowMs)) {
       duplicateSampleIds.push(exp.id);
     }
     list.push({ id: exp.id, time: expTime });
@@ -135,14 +149,17 @@ export async function runDataQualityMonitor(
     const key = `${pay.customerId}|${toDecimal(pay.amountEtb).toFixed(2)}`;
     const list = paymentBuckets.get(key) ?? [];
     const payTime = pay.receivedAt.getTime();
-    if (list.some((prev) => Math.abs(prev.time - payTime) <= 48 * 60 * 60 * 1000)) {
+    if (list.some((prev) => Math.abs(prev.time - payTime) <= dupWindowMs)) {
       duplicateSampleIds.push(pay.id);
     }
     list.push({ id: pay.id, time: payTime });
     paymentBuckets.set(key, list);
   }
   for (const inboxItem of pendingInbox) {
-    if (inboxItem.matchedEntityId && Number(inboxItem.matchConfidence ?? 0) >= 0.8) {
+    if (
+      inboxItem.matchedEntityId &&
+      Number(inboxItem.matchConfidence ?? 0) >= Number(duplicateConfidenceThreshold)
+    ) {
       duplicateSampleIds.push(inboxItem.id);
     }
   }
@@ -151,7 +168,7 @@ export async function runDataQualityMonitor(
       category: "DUPLICATE_TRANSACTIONS",
       severity: "HIGH",
       title: "Potential duplicate transactions detected",
-      detail: `${duplicateSampleIds.length} payment, expense, or pending bank item(s) match the same counterparty & amount within 48 hours.`,
+      detail: `${duplicateSampleIds.length} payment, expense, or pending bank item(s) match the same counterparty & amount within ${duplicateWindowHours} hours.`,
       count: duplicateSampleIds.length,
       sampleIds: duplicateSampleIds.slice(0, 10),
     });

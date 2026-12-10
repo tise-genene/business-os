@@ -14,6 +14,7 @@ import { logger } from "@/lib/logger";
 import { formatEtb, subMoney, toDecimal } from "@/lib/money";
 import { recordExpense, recordPayment } from "@/modules/finance/service";
 import { recordAuditEvent } from "@/modules/identity/audit";
+import { getBusinessRealitySnapshot } from "@/modules/reality/engine";
 import {
   assertPermission,
   PERMISSIONS,
@@ -798,6 +799,47 @@ export async function askCopilot(
               .join("\n"),
         );
       }
+    }
+
+    if (
+      lower.includes("inventory") ||
+      lower.includes("stock") ||
+      lower.includes("sku") ||
+      lower.includes("spendable") ||
+      lower.includes("reserve") ||
+      lower.includes("reality")
+    ) {
+      const reality = await getBusinessRealitySnapshot(ctx);
+      toolCalls.push({
+        tool: "get_business_reality_snapshot",
+        mode: "READ_ONLY",
+        status: "OK",
+      });
+      for (const slice of reality.extensionSlices) {
+        for (const cit of slice.citations) {
+          citations.push({
+            type: "OPERATIONS",
+            label: cit.label,
+            reference: cit.reference,
+          });
+        }
+      }
+      const extLines =
+        reality.extensionSlices.length > 0
+          ? reality.extensionSlices
+              .map(
+                (s) =>
+                  `- **${s.label}**: ${s.highlights.join(" ")}`,
+              )
+              .join("\n")
+          : "- No industry-specific extensions enabled for this workspace.";
+
+      sections.push(
+        `### Federated Business Reality (${ctx.organizationName})\n` +
+          `- **True Spendable Cash**: ${formatEtb(reality.coreFinance.trueSpendableCashEtb)} (Configured Reserve Buffer: ${formatEtb(reality.policies.minimumCashReserveEtb)}, Cash Above Reserve: **${formatEtb(reality.coreFinance.spendableCashAboveReserveEtb)}**)\n` +
+          `- **Enabled Extensions**: ${reality.enabledExtensions.length > 0 ? reality.enabledExtensions.join(", ") : "Core Only"}\n` +
+          extLines,
+      );
     }
 
     if (lower.includes("hire") || lower.includes("afford") || lower.includes("salary")) {

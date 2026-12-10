@@ -1032,7 +1032,7 @@ export async function getSpendableCashWaterfall(
     },
     {
       key: "tutorAndEmployeePayables",
-      label: "Tutor, Contractor & Employee Payables",
+      label: "Staff & Contractor Payables",
       amountEtb: tutorAndEmployeePayables.toFixed(2),
       effect: "DEDUCT",
       formula: "Posted GL balance on ACCRUED_PAYABLE (2020) backed by unpaid PayeeAccrual records",

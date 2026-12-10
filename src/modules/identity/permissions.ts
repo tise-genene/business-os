@@ -43,7 +43,8 @@ export const SYSTEM_ROLES: SystemRoleSeed[] = [
   {
     key: "FINANCE_MANAGER",
     name: "Finance Manager",
-    description: "Manages invoicing, receivables, tutor payouts, expenses, ledger posting, and tax periods.",
+    description:
+      "Manages invoicing, receivables, contractor/staff payouts, expenses, ledger posting, and tax periods.",
     permissions: [
       PERMISSIONS.ORG_READ,
       PERMISSIONS.AUDIT_READ,
@@ -61,7 +62,8 @@ export const SYSTEM_ROLES: SystemRoleSeed[] = [
   {
     key: "OPERATIONS_COORDINATOR",
     name: "Operations Coordinator",
-    description: "Manages students, guardians, tutors, tutoring arrangements, schedules, and attendance.",
+    description:
+      "Manages customers, suppliers/team, products/services catalog, contracts, and delivery/fulfillment.",
     permissions: [
       PERMISSIONS.ORG_READ,
       PERMISSIONS.OPERATIONS_READ,

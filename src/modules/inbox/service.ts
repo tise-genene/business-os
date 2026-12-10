@@ -25,6 +25,7 @@ import {
   PERMISSIONS,
   type ActorContext,
 } from "@/modules/identity/permissions";
+import { getOrganizationPolicyValue } from "@/modules/extensions/service";
 import { findReconciliationCandidates } from "@/modules/reconciliation/service";
 import { evaluateWhtEligibility } from "@/modules/tax/wht-engine";
 import { parseEthiopianBankInput } from "./parser";
@@ -206,11 +207,17 @@ export async function postInboxItem(
     );
   }
 
+  const dupBlockConfidence = await getOrganizationPolicyValue<number>(
+    ctx.organizationId,
+    "finance.duplicate_block_confidence",
+    0.8,
+  );
+
   if (
     !parsed.data.allowDuplicateOverride &&
     (item.matchedEntityType === "PAYMENT" || item.matchedEntityType === "EXPENSE") &&
     item.matchConfidence &&
-    toDecimal(item.matchConfidence).gte("0.80")
+    toDecimal(item.matchConfidence).gte(dupBlockConfidence)
   ) {
     throw new ConflictError(
       `High-confidence duplicate match detected (${item.matchedEntityType} ${item.matchedEntityId}). Use Reconcile instead of creating a duplicate entry.`,
