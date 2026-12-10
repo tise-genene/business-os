@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Eagle Pathway Business OS",
+  title: "Business OS — Ethiopian Financial & Operations Platform",
   description:
-    "Financial, operational, double-entry accounting, and Ethiopian regulatory intelligence platform for Eagle Pathway Education Services PLC.",
+    "Multi-tenant financial control, double-entry accounting, configurable industry extensions, and Ethiopian regulatory compliance OS.",
 };
 
 export default function RootLayout({

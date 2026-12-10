@@ -29,6 +29,12 @@ import {
   createTaxPeriodSchema,
   createTaxRuleSchema,
 } from "@/modules/tax/service";
+import { createCatalogItemSchema } from "@/modules/catalog/service";
+import { recordInventoryMovementSchema } from "@/modules/extensions/retail-inventory";
+import {
+  setTenantExtensionSchema,
+  upsertOrganizationPolicySchema,
+} from "@/modules/extensions/service";
 
 export const apiErrorEnvelopeSchema = z.object({
   error: z.object({
@@ -113,6 +119,16 @@ export const operationsPostRequestSchema = z.discriminatedUnion("action", [
 
 export const copilotPostRequestSchema = copilotAskSchema;
 export const copilotPatchRequestSchema = copilotDecisionSchema;
+
+export const catalogPostRequestSchema = createCatalogItemSchema;
+
+export const extensionsPostRequestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("setExtension") }).merge(setTenantExtensionSchema),
+  z.object({ action: z.literal("upsertPolicy") }).merge(upsertOrganizationPolicySchema),
+  z
+    .object({ action: z.literal("recordInventoryMovement") })
+    .merge(recordInventoryMovementSchema),
+]);
 
 export function parseApiContract<T extends z.ZodTypeAny>(
   schema: T,

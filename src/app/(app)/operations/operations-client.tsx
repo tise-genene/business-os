@@ -2,9 +2,38 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
+import { ErrorBanner } from "@/components/error-banner";
+import { apiRequest } from "@/lib/api-client";
+import type { NormalizedUiError } from "@/lib/error-mapper";
 
 interface Props {
   canWrite: boolean;
+  canWriteFinance: boolean;
+  terminology: {
+    customersLabel: string;
+    payeesLabel: string;
+    deliveryLabel: string;
+  };
+  retailEnabled: boolean;
+  retailStock: Array<{
+    catalogItemId: string;
+    sku: string;
+    name: string;
+    unitLabel: string;
+    sellingPriceEtb: string;
+    onHandQty: string;
+    avgUnitCostEtb: string;
+    inventoryValueEtb: string;
+  }>;
+  catalogItems: Array<{
+    id: string;
+    sku: string;
+    name: string;
+    itemType: string;
+    unitLabel: string;
+    unitPriceEtb: string;
+  }>;
+  cashAccounts: Array<{ id: string; name: string }>;
   customers: Array<{ id: string; name: string; customerType: string; phone: string }>;
   payees: Array<{ id: string; fullName: string; payeeType: string }>;
   policies: Array<{ id: string; name: string }>;
@@ -32,6 +61,12 @@ interface Props {
 
 export function OperationsClient({
   canWrite,
+  canWriteFinance,
+  terminology,
+  retailEnabled,
+  retailStock,
+  catalogItems,
+  cashAccounts,
   customers,
   payees,
   policies,
@@ -39,8 +74,28 @@ export function OperationsClient({
   deliveries,
 }: Props) {
   const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<NormalizedUiError | string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  const [sku, setSku] = useState("");
+  const [itemName, setItemName] = useState("");
+  const [itemType, setItemType] = useState<"SERVICE" | "GOODS" | "SUBSCRIPTION">(
+    retailEnabled ? "GOODS" : "SERVICE",
+  );
+  const [itemUnit, setItemUnit] = useState(retailEnabled ? "Piece" : "Unit");
+  const [itemPrice, setItemPrice] = useState("1000");
+
+  const [invItemId, setInvItemId] = useState(
+    retailStock[0]?.catalogItemId ??
+      catalogItems.find((i) => i.itemType === "GOODS")?.id ??
+      "",
+  );
+  const [invMoveType, setInvMoveType] = useState<"PURCHASE_RECEIPT" | "SALE_ISSUE">(
+    "PURCHASE_RECEIPT",
+  );
+  const [invQty, setInvQty] = useState("10");
+  const [invUnitCost, setInvUnitCost] = useState("500");
+  const [invCashId, setInvCashId] = useState(cashAccounts[0]?.id ?? "");
 
   const [cName, setCName] = useState("");
   const [cType, setCType] = useState("BUSINESS");
@@ -65,14 +120,13 @@ export function OperationsClient({
   ) {
     setError(null);
     setMessage(null);
-    const res = await fetch("/api/operations", {
+    const result = await apiRequest("/api/operations", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, ...payload }),
+      fallbackError: "Could not save operation.",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data?.error?.message ?? "Operation failed");
+    if (!result.ok) {
+      setError(result.error);
       return false;
     }
     setMessage(successMsg);
@@ -80,22 +134,68 @@ export function OperationsClient({
     return true;
   }
 
+  async function handleCreateCatalogItem(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    const result = await apiRequest("/api/catalog", {
+      method: "POST",
+      body: JSON.stringify({
+        sku,
+        name: itemName,
+        itemType,
+        defaultSupplyType: itemType === "GOODS" ? "GOODS" : "SERVICES",
+        unitLabel: itemUnit,
+        unitPriceEtb: itemPrice,
+      }),
+      fallbackError: "Could not create catalog item.",
+    });
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setSku("");
+    setItemName("");
+    setMessage("Catalog item saved.");
+    router.refresh();
+  }
+
+  async function handleInventoryMove(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    const result = await apiRequest("/api/extensions", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "recordInventoryMovement",
+        catalogItemId: invItemId,
+        movementType: invMoveType,
+        quantity: invQty,
+        unitCostEtb: invMoveType === "PURCHASE_RECEIPT" ? invUnitCost : undefined,
+        cashAccountId: invMoveType === "PURCHASE_RECEIPT" && invCashId ? invCashId : null,
+      }),
+      fallbackError: "Could not record stock movement.",
+    });
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setMessage("Inventory movement recorded and posted to Core General Ledger.");
+    router.refresh();
+  }
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">
-          Customers, Contracts & Delivery
+          {terminology.customersLabel} &amp; {terminology.deliveryLabel}
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Manage customers, sales/service contracts, and delivery milestones that recognize earned revenue and optional contractor payouts.
+          Manage your universal catalog, customer accounts, delivery/fulfillment records, and enabled industry modules.
         </p>
       </div>
 
-      {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
-        </div>
-      ) : null}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
       {message ? (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
           {message}
@@ -379,6 +479,192 @@ export function OperationsClient({
           )}
         </section>
       </div>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <h2 className="mb-3 text-base font-semibold text-slate-900">
+          Universal Products &amp; Services Catalog ({catalogItems.length})
+        </h2>
+        {canWrite ? (
+          <form
+            onSubmit={handleCreateCatalogItem}
+            className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-6"
+          >
+            <input
+              required
+              placeholder="SKU (e.g. SKU-101)"
+              value={sku}
+              onChange={(e) => setSku(e.target.value)}
+              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+            />
+            <input
+              required
+              placeholder="Item / Service Name"
+              value={itemName}
+              onChange={(e) => setItemName(e.target.value)}
+              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-2"
+            />
+            <select
+              value={itemType}
+              onChange={(e) => setItemType(e.target.value as typeof itemType)}
+              className="rounded border border-slate-300 px-2 py-1.5 text-xs"
+            >
+              <option value="GOODS">Physical Goods</option>
+              <option value="SERVICE">Service</option>
+              <option value="SUBSCRIPTION">Subscription</option>
+            </select>
+            <div className="flex gap-1.5">
+              <input
+                required
+                placeholder="Unit"
+                value={itemUnit}
+                onChange={(e) => setItemUnit(e.target.value)}
+                className="w-20 rounded border border-slate-300 px-2 py-1.5 text-xs"
+              />
+              <input
+                required
+                type="number"
+                step="0.01"
+                placeholder="Price ETB"
+                value={itemPrice}
+                onChange={(e) => setItemPrice(e.target.value)}
+                className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1.5 text-xs"
+              />
+            </div>
+            <button className="rounded bg-[#1e4d9b] px-3 py-1.5 text-xs font-semibold text-white">
+              Add Catalog Item
+            </button>
+          </form>
+        ) : null}
+        {catalogItems.length === 0 ? (
+          <p className="text-sm text-slate-500">No catalog products or services defined yet.</p>
+        ) : (
+          <div className="divide-y divide-slate-100 text-xs">
+            {catalogItems.map((it) => (
+              <div key={it.id} className="flex justify-between py-2">
+                <span>
+                  <strong className="font-mono">{it.sku}</strong> — {it.name} ({it.itemType})
+                </span>
+                <span className="font-semibold">
+                  ETB {it.unitPriceEtb} / {it.unitLabel}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {retailEnabled ? (
+        <section className="rounded-xl border border-indigo-200 bg-white p-5 shadow-xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Retail &amp; Inventory Stock Ledger ({retailStock.length} Goods SKUs)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Extension <span className="font-mono">ext.retail_inventory</span> · Posts balanced Inventory Asset (1200) and COGS (5015) entries to Core GL.
+              </p>
+            </div>
+          </div>
+
+          {canWriteFinance && retailStock.length > 0 ? (
+            <form
+              onSubmit={handleInventoryMove}
+              className="mb-4 grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-3 sm:grid-cols-6"
+            >
+              <select
+                value={invItemId || retailStock[0]?.catalogItemId || ""}
+                onChange={(e) => setInvItemId(e.target.value)}
+                className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2"
+              >
+                {retailStock.map((s) => (
+                  <option key={s.catalogItemId} value={s.catalogItemId}>
+                    {s.sku} — {s.name} (On Hand: {s.onHandQty})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={invMoveType}
+                onChange={(e) => setInvMoveType(e.target.value as typeof invMoveType)}
+                className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              >
+                <option value="PURCHASE_RECEIPT">Stock In (Purchase Receipt)</option>
+                <option value="SALE_ISSUE">Stock Out (Sale COGS Issue)</option>
+              </select>
+              <input
+                required
+                type="number"
+                step="0.01"
+                placeholder="Qty"
+                value={invQty}
+                onChange={(e) => setInvQty(e.target.value)}
+                className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              />
+              {invMoveType === "PURCHASE_RECEIPT" ? (
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  placeholder="Unit Cost ETB"
+                  value={invUnitCost}
+                  onChange={(e) => setInvUnitCost(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                />
+              ) : (
+                <div className="flex items-center px-2 text-[11px] text-slate-500">
+                  Uses avg unit cost
+                </div>
+              )}
+              {invMoveType === "PURCHASE_RECEIPT" ? (
+                <div className="flex gap-1.5">
+                  <select
+                    value={invCashId}
+                    onChange={(e) => setInvCashId(e.target.value)}
+                    className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                  >
+                    <option value="">Credit Payable</option>
+                    {cashAccounts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button className="rounded bg-[#1e4d9b] px-3 py-1.5 text-xs font-semibold text-white">
+                    Post
+                  </button>
+                </div>
+              ) : (
+                <button className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white">
+                  Issue Stock &amp; COGS
+                </button>
+              )}
+            </form>
+          ) : null}
+
+          {retailStock.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Add a &quot;Physical Goods&quot; item to your catalog above to start tracking stock &amp; COGS.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs">
+              {retailStock.map((s) => (
+                <div key={s.catalogItemId} className="flex flex-wrap justify-between gap-2 py-2">
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {s.sku} — {s.name}
+                    </p>
+                    <p className="text-slate-500">
+                      On Hand: {s.onHandQty} {s.unitLabel} · Avg Cost: ETB {s.avgUnitCostEtb}
+                    </p>
+                  </div>
+                  <div className="text-right font-semibold text-slate-900">
+                    Inventory Value: ETB {s.inventoryValueEtb}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

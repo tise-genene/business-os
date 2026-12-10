@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { formatEtb } from "@/lib/money";
 import { listAccounts } from "@/modules/accounting/coa";
 import { getExecutiveMetrics, listCashAccounts } from "@/modules/finance/service";
+import { getTenantTerminology } from "@/modules/extensions/service";
 import { requireServerActorContext } from "@/modules/identity/cookies";
 import { hasPermission, PERMISSIONS } from "@/modules/identity/permissions";
 import { listInboxItems } from "@/modules/inbox/service";
@@ -23,6 +24,7 @@ export default async function DashboardPage() {
     verifiedSourcesCount,
     alerts,
     qualityReport,
+    terminology,
   ] = await Promise.all([
     getExecutiveMetrics(actor),
     listInboxItems(actor).catch(() => []),
@@ -39,6 +41,7 @@ export default async function DashboardPage() {
       take: 4,
     }),
     runDataQualityMonitor(actor).catch(() => null),
+    getTenantTerminology(actor.organizationId),
   ]);
 
   const expenseAccounts = accounts
@@ -141,7 +144,7 @@ export default async function DashboardPage() {
           </div>
           <div className="rounded-lg bg-slate-50 p-4">
             <p className="text-[11px] font-semibold uppercase text-slate-500">
-              - Tutor/Staff Payables
+              - {terminology.accruedPayablesLabel}
             </p>
             <p className="mt-1 text-lg font-bold text-amber-700">
               {formatEtb(metrics.accruedPayablesEtb)}
@@ -243,6 +246,7 @@ export default async function DashboardPage() {
         }))}
         expenseAccounts={expenseAccounts}
         cashAccounts={cashAccounts.map((ca) => ({ id: ca.id, name: ca.name }))}
+        payoutClassificationLabel={terminology.payoutClassificationLabel}
       />
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">

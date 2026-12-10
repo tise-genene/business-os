@@ -40,7 +40,7 @@ const CLASSIFICATION_OPTIONS = [
   { value: "OWNER_WITHDRAWAL", label: "Owner Withdrawal (Drawings)" },
   { value: "CUSTOMER_REFUND", label: "Customer Refund" },
   { value: "SUPPLIER_REFUND", label: "Supplier Refund" },
-  { value: "TUTOR_OR_CONTRACTOR_PAYOUT", label: "Tutor / Contractor Payout" },
+  { value: "TUTOR_OR_CONTRACTOR_PAYOUT", label: "Contractor / Staff Payout" },
   { value: "PAYROLL", label: "Staff Payroll" },
   { value: "BANK_CHARGE", label: "Bank Service Charge (Non-WHT)" },
   { value: "UNCERTAIN", label: "Uncertain — Hold for Clarification" },
@@ -51,6 +51,7 @@ interface Props {
   items: InboxItemRow[];
   expenseAccounts: Array<{ id: string; label: string; systemRole: string | null }>;
   cashAccounts: Array<{ id: string; name: string }>;
+  payoutClassificationLabel?: string;
 }
 
 const SAMPLE_CBE_SMS =
@@ -65,6 +66,7 @@ export function CommandInboxClient({
   items,
   expenseAccounts,
   cashAccounts,
+  payoutClassificationLabel = "Contractor / Staff Payout",
 }: Props) {
   const router = useRouter();
   const [rawText, setRawText] = useState("");
@@ -425,7 +427,9 @@ export function CommandInboxClient({
                       >
                         {CLASSIFICATION_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
-                            {opt.label}
+                            {opt.value === "TUTOR_OR_CONTRACTOR_PAYOUT"
+                              ? payoutClassificationLabel
+                              : opt.label}
                           </option>
                         ))}
                       </select>

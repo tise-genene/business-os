@@ -41,11 +41,11 @@ export default function RegisterPage() {
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
         <div className="mb-6 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#1e4d9b] font-bold text-[#c9a84c]">
-            EP
+            OS
           </div>
           <div>
             <h1 className="text-lg font-bold text-slate-900">Create Account</h1>
-            <p className="text-xs text-slate-500">Eagle Pathway Business OS</p>
+            <p className="text-xs text-slate-500">Multi-Tenant Business OS</p>
           </div>
         </div>
 
@@ -75,7 +75,7 @@ export default function RegisterPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="founder@eaglepathway.et"
+              placeholder="founder@company.et"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#1e4d9b] focus:ring-2 focus:ring-[#1e4d9b]/15"
             />
           </div>

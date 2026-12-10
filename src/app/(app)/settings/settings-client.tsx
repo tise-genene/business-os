@@ -41,11 +41,23 @@ export function SettingsClient({
   members,
   roles,
   auditEvents,
+  extensions,
+  initialPolicies,
 }: {
   canUpdateOrg: boolean;
   canManageMembers: boolean;
   canManageRoles: boolean;
   canReadAudit: boolean;
+  extensions: Array<{
+    key: string;
+    name: string;
+    description: string;
+    isEnabled: boolean;
+  }>;
+  initialPolicies: {
+    minimumCashReserveEtb: string;
+    duplicateBlockConfidence: string;
+  };
   organization: {
     id: string;
     name: string;
@@ -75,6 +87,12 @@ export function SettingsClient({
   );
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRoleId, setInviteRoleId] = useState(roles[0]?.id ?? "");
+  const [minReserveEtb, setMinReserveEtb] = useState(
+    initialPolicies.minimumCashReserveEtb,
+  );
+  const [dupConfidence, setDupConfidence] = useState(
+    initialPolicies.duplicateBlockConfidence,
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<NormalizedUiError | string | null>(null);
 
@@ -134,6 +152,60 @@ export function SettingsClient({
       return;
     }
     setMessage("Role updated and recorded in audit log.");
+    router.refresh();
+  }
+
+  async function handleToggleExtension(extensionKey: string, isEnabled: boolean) {
+    setError(null);
+    setMessage(null);
+    const result = await apiRequest("/api/extensions", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "setExtension",
+        extensionKey,
+        isEnabled,
+      }),
+      fallbackError: "Could not update industry extension.",
+    });
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setMessage(`Extension '${extensionKey}' ${isEnabled ? "enabled" : "disabled"}.`);
+    router.refresh();
+  }
+
+  async function handleSavePolicies(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    const r1 = await apiRequest("/api/extensions", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "upsertPolicy",
+        policyKey: "finance.minimum_cash_reserve_etb",
+        value: minReserveEtb,
+      }),
+      fallbackError: "Could not update cash reserve policy.",
+    });
+    if (!r1.ok) {
+      setError(r1.error);
+      return;
+    }
+    const r2 = await apiRequest("/api/extensions", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "upsertPolicy",
+        policyKey: "finance.duplicate_block_confidence",
+        value: Number(dupConfidence),
+      }),
+      fallbackError: "Could not update duplicate confidence policy.",
+    });
+    if (!r2.ok) {
+      setError(r2.error);
+      return;
+    }
+    setMessage("Configurable business policies saved.");
     router.refresh();
   }
 
@@ -326,7 +398,7 @@ export function SettingsClient({
                   required
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="user@eaglepathway.et"
+                  placeholder="user@company.et"
                   className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
                 />
                 <select
@@ -350,6 +422,97 @@ export function SettingsClient({
             </form>
           ) : null}
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Tenant Industry Extensions
+            </h2>
+            <p className="text-xs text-slate-500">
+              Enable only modules matching your operating model. Disabled extensions are isolated and inaccessible.
+            </p>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {extensions.map((ext) => (
+              <div key={ext.key} className="flex items-start justify-between gap-3 py-3 text-xs">
+                <div>
+                  <p className="font-semibold text-slate-900">{ext.name}</p>
+                  <p className="text-slate-600">{ext.description}</p>
+                  <span className="font-mono text-[10px] text-slate-400">{ext.key}</span>
+                </div>
+                {canUpdateOrg ? (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleExtension(ext.key, !ext.isEnabled)}
+                    className={`shrink-0 rounded-lg px-3 py-1.5 font-semibold ${
+                      ext.isEnabled
+                        ? "bg-emerald-700 text-white hover:bg-emerald-800"
+                        : "border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {ext.isEnabled ? "Enabled" : "Enable"}
+                  </button>
+                ) : (
+                  <span className="rounded bg-slate-100 px-2 py-1 font-semibold text-slate-600">
+                    {ext.isEnabled ? "Enabled" : "Disabled"}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <form
+          onSubmit={handleSavePolicies}
+          className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+        >
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Configurable Business Policies
+            </h2>
+            <p className="text-xs text-slate-500">
+              Effective-dated financial controls tailored for this workspace (never hardcoded).
+            </p>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Minimum Cash Reserve Buffer (ETB)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              disabled={!canUpdateOrg}
+              value={minReserveEtb}
+              onChange={(e) => setMinReserveEtb(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Duplicate Bank Match Block Confidence (0.50 – 0.99)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.50"
+              max="0.99"
+              disabled={!canUpdateOrg}
+              value={dupConfidence}
+              onChange={(e) => setDupConfidence(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
+            />
+          </div>
+          {canUpdateOrg ? (
+            <button
+              type="submit"
+              className="rounded-lg bg-[#1e4d9b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163a76]"
+            >
+              Save Policies
+            </button>
+          ) : null}
+        </form>
       </div>
 
       {canReadAudit ? (
