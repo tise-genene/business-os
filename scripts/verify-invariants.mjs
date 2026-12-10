@@ -23,6 +23,10 @@ const TENANT_MODELS = new Set([
   "copilotProposedAction",
   "membership",
   "role",
+  "tenantExtension",
+  "organizationPolicy",
+  "catalogItem",
+  "inventoryMovement",
 ]);
 
 function walkFiles(dir, extensions) {
@@ -181,6 +185,8 @@ export function runInvariantChecks(rootDir = process.cwd()) {
   const allowedReverseFile = "src/modules/accounting/journal.ts";
   const allowedFinanceService = "src/modules/finance/service.ts";
   const allowedOpsService = "src/modules/operations/service.ts";
+  const allowedCatalogService = "src/modules/catalog/service.ts";
+  const allowedRetailExtService = "src/modules/extensions/retail-inventory.ts";
 
   for (const file of srcFiles) {
     const r = rel(rootDir, file);
@@ -227,6 +233,16 @@ export function runInvariantChecks(rootDir = process.cwd()) {
       if (/\.payeeAccrual\.create\(/.test(line) && r !== allowedOpsService) {
         violations.push(
           `${r}:${ln}: Direct PayeeAccrual creation forbidden outside ${allowedOpsService}.`,
+        );
+      }
+      if (/\.catalogItem\.create\(/.test(line) && r !== allowedCatalogService) {
+        violations.push(
+          `${r}:${ln}: Direct CatalogItem creation forbidden outside ${allowedCatalogService}.`,
+        );
+      }
+      if (/\.inventoryMovement\.create\(/.test(line) && r !== allowedRetailExtService) {
+        violations.push(
+          `${r}:${ln}: Direct InventoryMovement creation forbidden outside ${allowedRetailExtService}.`,
         );
       }
 
