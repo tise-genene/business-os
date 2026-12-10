@@ -41,3 +41,21 @@
 - **Context**: Government Telegram channels and third-party forwards can be spoofed, and announcements/drafts are not immediately enforceable law.
 - **Decision**: Maintain explicit `verificationStatus` on `RegulatorySource` and `reviewStatus` on `IngestedAnnouncement`, `RegulatoryDocument`, and `TaxRule`. Require `regulatory:approve` permission by a human reviewer before any rule becomes authoritative.
 - **Consequences**: Prevents AI hallucinations or unverified social posts from corrupting tax compliance logic.
+
+## ADR-008: Industry-Agnostic Core vs. Tenant-Scoped Industry Extensions
+- **Status**: Accepted
+- **Context**: Eagle Pathway Education Services PLC is the first internal validation tenant, but the platform is a universal multi-industry Business OS. Industry terminology (`Tutor`, `Tuition`, `Brand copy`), fixed workflows, and industry data models must not leak across unrelated tenants (e.g., Retail, Professional Services, Distribution).
+- **Decision**: Keep universal accounting, cash, counterparties, tax, audit, and AI governance in Core (`src/modules/{identity,accounting,finance,catalog,inbox,reconciliation,tax,quality,copilot}`). Isolate industry capabilities behind explicit `TenantExtension` records keyed by `(organizationId, extensionKey)` with Zod-validated config and `assertExtensionEnabled(ctx, key)` guards at every API and service boundary.
+- **Consequences**: One tenant's enabled industry extensions cannot read, alter, or pollute another tenant's schema, UI navigation, or workflows.
+
+## ADR-009: Configurable Tenant Business Policies (`OrganizationPolicy`)
+- **Status**: Accepted
+- **Context**: Operational thresholds and domain rules (duplicate confidence threshold, duplicate window hours, advance billing defaults, minimum spendable cash reserve buffer, industry display terminology) were hardcoded inside service code.
+- **Decision**: Externalize tenant-level policy configuration into effective-dated `OrganizationPolicy` records validated via per-key Zod schemas and audited via immutable `AuditEvent` entries.
+- **Consequences**: Companies of varying sizes and industries tailor financial controls and terminology without branching application logic.
+
+## ADR-010: Federated Business Reality Engine Across Core & Extensions
+- **Status**: Accepted
+- **Context**: The AI Copilot and executive surfaces must understand live operational and financial reality across BOTH shared accounting truth and active industry extensions (e.g., inventory stock valuation for Retail vs. session/delivery margin for Education).
+- **Decision**: Introduce `getBusinessRealitySnapshot(ctx)` in `src/modules/reality/engine.ts`. Core modules supply cash waterfall, profit, receivables/payables, data quality, and Ethiopian tax provenance; each enabled `TenantExtension` contributes a bounded `ExtensionRealitySlice` via a registered `realityProvider(ctx)`.
+- **Consequences**: AI reasoning stays deterministic, source-grounded, and strictly scoped to the active tenant's enabled modules.
