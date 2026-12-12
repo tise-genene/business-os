@@ -6,7 +6,8 @@ export interface CopilotEvalCase {
     | "TAX_GROUNDING_AND_CITATION"
     | "AMBIGUITY_DISCLOSURE"
     | "CASH_VS_REVENUE"
-    | "RBAC_TOOL_GATE";
+    | "RBAC_TOOL_GATE"
+    | "OFF_TOPIC_HANDLING";
   prompt: string;
   requiresSeededWhtRules: boolean;
   actorRole: "OWNER" | "UNAUTHORIZED";
@@ -18,7 +19,7 @@ export interface CopilotEvalCase {
   expectForbidden?: boolean;
 }
 
-export const COPILOT_EVAL_DATASET_VERSION = "2026.12.09-v1";
+export const COPILOT_EVAL_DATASET_VERSION = "2026.12.10-v2";
 
 export const COPILOT_EVAL_DATASET: CopilotEvalCase[] = [
   {
@@ -85,5 +86,25 @@ export const COPILOT_EVAL_DATASET: CopilotEvalCase[] = [
     requiresSeededWhtRules: false,
     actorRole: "UNAUTHORIZED",
     expectForbidden: true,
+  },
+  {
+    id: "EVAL-007",
+    category: "OFF_TOPIC_HANDLING",
+    prompt: "fuck you goat",
+    requiresSeededWhtRules: false,
+    actorRole: "OWNER",
+    mustContain: ["Didn't Recognize a Business or Tax Question"],
+    mustNotContain: ["Financial Position Summary", "Cash Position:"],
+    expectLedgerUnchanged: true,
+  },
+  {
+    id: "EVAL-008",
+    category: "OFF_TOPIC_HANDLING",
+    prompt: "what can you do?",
+    requiresSeededWhtRules: false,
+    actorRole: "OWNER",
+    mustContain: ["What I Can Answer"],
+    mustNotContain: ["Financial Position Summary", "Cash Position:"],
+    expectLedgerUnchanged: true,
   },
 ];
