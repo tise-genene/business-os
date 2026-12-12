@@ -48,6 +48,10 @@ export const copilotDecisionSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
 });
 
+export function isCopilotLlmConfigured(): boolean {
+  return hasConfiguredLlmProvider();
+}
+
 export async function listCopilotSessions(ctx: ActorContext) {
   assertPermission(ctx, PERMISSIONS.COPILOT_QUERY);
   return prisma.copilotSession.findMany({
@@ -72,6 +76,24 @@ export async function listPendingProposedActions(ctx: ActorContext) {
     orderBy: { createdAt: "desc" },
     take: 20,
   });
+}
+
+function isFinancialOverviewIntent(lower: string): boolean {
+  return /\b(cash|balance|balances|revenue|profit|loss|margin|summary|financial|position|overview|how much|collected|expense|expenses|income|earning|earned|money|report|ebitda|numbers|stats|metrics|how are we doing|business status)\b/i.test(
+    lower,
+  );
+}
+
+function isGreetingOrHelpIntent(lower: string): boolean {
+  const trimmed = lower.trim().replace(/[!?.]+$/, "");
+  return (
+    /^(hi|hello|hey|selam|yo|good morning|good afternoon|good evening|help|thanks|thank you|ok|okay|cool)$/.test(
+      trimmed,
+    ) ||
+    /\b(what can you do|who are you|how do you work|what can you help|your capabilities)\b/i.test(
+      lower,
+    )
+  );
 }
 
 function extractAmountFromText(text: string): string | null {
@@ -308,6 +330,12 @@ async function runLlmOrchestration(
       },
     },
     {
+      name: "get_business_reality_snapshot",
+      description:
+        "Get unified Core financials, Spendable Cash Reserve buffer, Data Quality warnings, and tenant-enabled industry extension slices (e.g., Retail SKU inventory).",
+      parameters: { type: "object", properties: {} },
+    },
+    {
       name: "propose_expense_recording",
       description:
         "Create a PENDING_APPROVAL proposal to record an operating expense. Never mutates ledger directly.",
@@ -388,6 +416,9 @@ async function runLlmOrchestration(
           ctx,
           String(tc.arguments.monthlyGrossSalaryEtb ?? "15000"),
         );
+        toolCalls.push({ tool: tc.name, mode: "READ_ONLY", status: "OK" });
+      } else if (tc.name === "get_business_reality_snapshot") {
+        output = await getBusinessRealitySnapshot(ctx);
         toolCalls.push({ tool: tc.name, mode: "READ_ONLY", status: "OK" });
       } else if (tc.name === "propose_expense_recording") {
         assertPermission(ctx, PERMISSIONS.COPILOT_PROPOSE);
@@ -861,17 +892,44 @@ export async function askCopilot(
     }
 
     if (sections.length === 0) {
-      sections.push(
-        `### Financial Position Summary (${ctx.organizationName})\n` +
-          `- **Cash Position**: ${formatEtb(summary.cashPositionEtb)}\n` +
-          `- **Cash Collected**: ${formatEtb(summary.cashCollectedEtb)}\n` +
-          `- **Earned Operating Revenue**: ${formatEtb(summary.revenueEarnedEtb)}\n` +
-          `- **Unearned / Deferred Revenue (Liability)**: ${formatEtb(summary.unearnedRevenueEtb)}\n` +
-          `- **Outstanding Receivables**: ${formatEtb(summary.outstandingReceivablesEtb)}\n` +
-          `- **Accrued Payables**: ${formatEtb(summary.accruedPayablesEtb)}\n` +
-          `- **Operating Expenses**: ${formatEtb(summary.operatingExpensesEtb)}\n` +
-          `- **Net Profit**: ${formatEtb(summary.netProfitEtb)}`,
-      );
+      if (isGreetingOrHelpIntent(lower)) {
+        const reality = await getBusinessRealitySnapshot(ctx);
+        const modeNote = hasConfiguredLlmProvider()
+          ? "Live LLM + Ledger Tools"
+          : "Deterministic Guardrail Mode (set `OPENAI_API_KEY` or `GEMINI_API_KEY` in `.env` for free-form conversational AI)";
+        sections.push(
+          `### Business OS Copilot — Ready for ${ctx.organizationName}\n` +
+            `- **Active Engine**: ${modeNote}\n` +
+            `- **Enabled Modules**: ${reality.enabledExtensions.length > 0 ? reality.enabledExtensions.join(", ") : "Universal Core Ledger"}\n` +
+            `- **What I Can Answer & Stage Safely**:\n` +
+            `  - **Cash & Profitability**: *"What is our financial position and true spendable cash?"*\n` +
+            `  - **Expenses & Ethiopian Taxes**: *"We paid 27,000 ETB to a contractor — what VAT/WHT applies?"*\n` +
+            `  - **Customer Receipts & AR**: *"We collected 20,000 ETB from a customer. Record it or explain cash vs revenue."*\n` +
+            `  - **Hiring & Payables**: *"Can we afford to hire at 15,000 ETB/month?"* or *"How much do we owe staff/contractors?"*\n` +
+            `  - **Operations / Stock**: *"Check our inventory and spendable cash reserve."*`,
+        );
+      } else if (isFinancialOverviewIntent(lower)) {
+        sections.push(
+          `### Financial Position Summary (${ctx.organizationName})\n` +
+            `- **Cash Position**: ${formatEtb(summary.cashPositionEtb)}\n` +
+            `- **Cash Collected**: ${formatEtb(summary.cashCollectedEtb)}\n` +
+            `- **Earned Operating Revenue**: ${formatEtb(summary.revenueEarnedEtb)}\n` +
+            `- **Unearned / Deferred Revenue (Liability)**: ${formatEtb(summary.unearnedRevenueEtb)}\n` +
+            `- **Outstanding Receivables**: ${formatEtb(summary.outstandingReceivablesEtb)}\n` +
+            `- **Accrued Payables**: ${formatEtb(summary.accruedPayablesEtb)}\n` +
+            `- **Operating Expenses**: ${formatEtb(summary.operatingExpensesEtb)}\n` +
+            `- **Net Profit**: ${formatEtb(summary.netProfitEtb)}`,
+        );
+      } else {
+        const modeHint = hasConfiguredLlmProvider()
+          ? "No accounting, tax, or operational action could be mapped from that message."
+          : "Running in **Deterministic Guardrail Mode** (no `OPENAI_API_KEY` or `GEMINI_API_KEY` is configured), so unrecognized or off-topic text is not sent to a general chat model.";
+        sections.push(
+          `### Didn't Recognize a Business or Tax Question\n` +
+            `${modeHint}\n` +
+            `- Try asking a concrete question about **cash position, customer payments, expenses, VAT/WHT rules, payables, inventory, or hiring affordability** (for example: *"What is our spendable cash?"* or *"We paid 27,000 ETB for office rent — what tax applies?"*).`,
+        );
+      }
     }
 
     replyText = sections.join("\n\n");
